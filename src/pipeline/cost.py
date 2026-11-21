@@ -4,8 +4,9 @@ In four_pass mode, each paper/chunk makes four text calls (1, 2, 3a, 3b).
 In algorithmic mode, Pass 1/2 run locally, followed by two text calls
 (3a and 3b) to contextualize unresolved assertions; the ontology resolver
 runs offline. There is still one optional vision call per
-table crop sent to Claude (and per figure with figure_vision). Every call sends the system prompt
-(rules + ontology glossary) and the paper text, both marked for prompt caching. Each pass has its own
+table crop sent to Claude (and per figure with figure_vision). Each call sends its mode-specific system prompt and a task-specific source
+excerpt. The full ontology glossary is used only by four_pass; algorithmic
+mode uses the compact context system prompt. Only the system prefix is cached. Each pass has its own
 output schema, which is part of the cached prefix, so the system prompt is written once per pass in a
 run and read for later papers, and the paper text is written by every pass. The task text (with the
 registry of earlier passes) is never cached.
@@ -26,7 +27,7 @@ from pathlib import Path
 # the 1-hour cache 2 x input. Check https://www.anthropic.com/pricing before large runs.
 PRICES = {
     "claude-opus-5-5": (4.00, 20.00, 0.20),
-    "claude-sonnet-5-5": (2.00, 10.00, 0.20),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
 CACHE_WRITE = 1.25      # 5-minute entries (not used by the pipeline now; kept for reference)
@@ -119,27 +120,39 @@ def estimate(model: str, system_tokens: int, papers: list[dict], outputs: dict,
         raise KeyError(f"No prices for {model}; add it to PRICES in src/pipeline/cost.py")
     p_in, p_out, p_read = (x / 1e6 for x in PRICES[model])
     rows, first = [], True
+    seen_cache_prefixes = set()
     for p in papers:
         if p["saved"]:
             rows.append({**p, "calls": 0, "low_usd": 0.0, "high_usd": 0.0})
             continue
         cost = {"low": 0.0, "high": 0.0}
         calls = 0
-        for doc in p["doc_tokens"] if passes else []:
+        for chunk_i, doc in enumerate(p["doc_tokens"] if passes else []):
             if mode == "algorithmic":
-                # Context passes have compact prompts, no class glossary, and
-                # no Pass 1/2 model calls. The registry + ambiguity task is
-                # an additional input; estimate conservatively by paper.
-                reg = p.get("registry_tokens", 0)
-                for bound, i in (("low", 0), ("high", 1)):
-                    out1, out2 = outputs["context3a"][i], outputs["context3b"][i]
-                    n = 2 if passes else 0
-                    sys_cost = n * system_tokens * (CACHE_WRITE_1H * p_in if first else p_read)
-                    doc_cost = n * doc * p_in
-                    task_cost = (n * TASK_TOKENS + 2 * reg) * p_in
-                    cost[bound] += sys_cost + doc_cost + task_cost + (out1 + out2) * p_out
-                first = False
-                calls += 2
+                planned = p.get('algorithmic_inputs_by_chunk') or []
+                plan = planned[chunk_i] if chunk_i < len(planned) else None
+                if plan is None:
+                    # Backward-compatible fallback for old saved estimates.
+                    per_chunk = p.get('registry_tokens_by_chunk') or []
+                    reg = per_chunk[chunk_i] if chunk_i < len(per_chunk) else p.get('registry_tokens', 0)
+                    plan = {'source3a_tokens': doc, 'task3a_tokens': TASK_TOKENS + reg,
+                            'source3b_tokens': doc, 'task3b_tokens': TASK_TOKENS + reg,
+                            'run3b': True}
+                kinds = [('context3a', plan['source3a_tokens'], plan['task3a_tokens'])]
+                if plan.get('run3b'):
+                    kinds.append(('context3b', plan['source3b_tokens'], plan['task3b_tokens']))
+                for kind, source_tokens, task_tokens in kinds:
+                    # Each structured output schema has its own cache prefix.
+                    # A first use incurs a write. Later chunks/papers may read
+                    # the prefix if the TTL has not elapsed. It is an estimate.
+                    first_use = kind not in seen_cache_prefixes
+                    seen_cache_prefixes.add(kind)
+                    system_price = (CACHE_WRITE_1H * p_in if first_use else p_read)
+                    for bound, i in (('low', 0), ('high', 1)):
+                        cost[bound] += (system_tokens * system_price
+                                        + (source_tokens + task_tokens) * p_in
+                                        + outputs[kind][i] * p_out)
+                    calls += 1
                 continue
             for bound, i in (("low", 0), ("high", 1)):
                 outs = [outputs[k][i] for k in ("pass1", "pass2", "pass3")][:passes]

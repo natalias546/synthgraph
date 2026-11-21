@@ -81,9 +81,10 @@ def test_registry():
     mock = ContextMock()
     run_algorithmic_context(mock, [{"chunk": 0, "paragraph_ids": ["P2"],
                                     "text": st["paragraphs"][1]["text"]}], many, st, "PAPER")
-    assert len(mock.tasks) == 2 and "AMB_94" in mock.tasks[0] and "AMB_94" in mock.tasks[1]
+    # 3b is skipped for context with no application/comparison evidence.
+    assert len(mock.tasks) == 1 and "AMB_94" in mock.tasks[0]
     print("PASS: deterministic materials/samples/measurements/conditions, ambiguity and exclusions")
-    print("PASS: no ambiguity truncation even with >80 source candidates")
+    print("PASS: no ambiguity truncation in Pass 3a; irrelevant Pass 3b skipped")
 
 
 def test_pipeline(owl: Path):

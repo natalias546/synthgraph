@@ -12,9 +12,11 @@ from collections import defaultdict
 
 from .scientific_context import quantities
 from ..ontology_resolver.resolver import normalize
+from .ontology_context import build_ontology_term_inventory
 
 # Do not confuse formulas with English abbreviations or units.
 _FORMULA = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\d*(?:\.\d+)?){2,9}(?![A-Za-z])")
+_SPACED_FORMULA = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\s*\d+(?:\.\d+)?\s*){2,9}(?![A-Za-z])")
 _SPECIMEN = re.compile(r"\b(?:single[ -]crystals?|polycrystalline\s+(?:samples?|pellets?)|thin\s+films?|"
                        r"samples?|specimens?|crystals?|wafers?|flakes?)\b", re.I)
 _PROCESS = re.compile(r"\b(?:grow|grown|growth|synthesi[sz](?:e|ed|ing)|prepar(?:e|ed|ation)|"
@@ -47,6 +49,21 @@ def _ev(e: dict, quote: str | None = None) -> list[dict]:
     return [{"paragraph_id": e["paragraph_id"], "quote": quote}]
 
 
+def _source_quantities(e: dict) -> list[dict]:
+    """Do not treat the '2 S' in Ni 3 In 2 S 2 as two siemens."""
+    text = e.get('sentence', '')
+    formula_spans = [(m.start(), m.end()) for rx in (_FORMULA, _SPACED_FORMULA)
+                     for m in rx.finditer(text)]
+    found = []
+    for q in e.get('quantity_candidates', []) or quantities(text):
+        a, b = q.get('span_start'), q.get('span_end')
+        if isinstance(a, int) and isinstance(b, int) and any(
+                a >= l and b <= r for l, r in formula_spans):
+            continue
+        found.append(q)
+    return found
+
+
 def _numeric(raw: str):
     m = _NUMBER.search(raw.replace("−", "-"))
     if not m:
@@ -63,14 +80,18 @@ def _unit(raw: str):
 
 
 def _contextual_problem(issues: list, e: dict, reason: str, candidates=None, priority="medium"):
+    assertion_issue = "assertion provenance or comparison" in reason or "publication attribution" in reason or "same sentence contains current and cited" in reason
     issues.append({"id": _id("AMB_", e["id"], reason, *(candidates or [])),
                    "evidence_id": e["id"], "paragraph_id": e["paragraph_id"],
                    "sentence": e["sentence"], "reason": reason,
-                   "candidate_terms": list(candidates or []), "priority": priority,
+                   "candidate_terms": [] if assertion_issue else list(candidates or []),
+                   "issue_kind": "assertion_context" if assertion_issue else (
+                       "term_context" if "ontology surface" in reason else "relation_context"),
+                   "priority": priority,
                    "resolution_status": "needs_context_not_class"})
 
 
-def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection: dict) -> dict:
+def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection: dict, resolver=None) -> dict:
     """Return pass1/pass2-shaped registries and explicit source-grounded ambiguities.
 
     No broad text generation; no OWL IRI/class inference. Explicit source
@@ -151,7 +172,7 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                 if len(sample_ids) > 1:
                     _contextual_problem(issues, e, "process links to multiple sample states", sample_ids, "high")
                 params = []
-                for i, q in enumerate(e.get("quantity_candidates", []) or quantities(txt), 1):
+                for i, q in enumerate(_source_quantities(e), 1):
                     raw = q.get("text", "")
                     params.append({"id": "", "name_in_text": q.get("quantity_kind", "parameter"),
                         "type_term": q.get("quantity_kind", "parameter"),
@@ -176,7 +197,7 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
     # supported property mention. Quantity-only sentences remain unresolved.
     for e in evidence:
         txt = e.get("sentence", "")
-        qs = e.get("quantity_candidates", []) or quantities(txt)
+        qs = _source_quantities(e)
         terms = [(c.get("term", ""), c) for c in candidates_by_evidence[e["id"]]
                  if c.get("group") == "property"
                  and not _NON_PROPERTY.fullmatch(c.get("term", "").strip())]
@@ -287,7 +308,7 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             e = next((evidence_by_id[i] for i in a.get("evidence_ids", []) if i in evidence_by_id), None)
             if e:
                 _contextual_problem(issues, e, "unresolved assertion provenance or comparison scope",
-                                    [a.get("clause", "")[:150]], "medium")
+                                    [], "medium")
     # Identical candidate associations collapse, but distinct reasons survive.
     issues = list({i["id"]: i for i in issues}.values())
     issues.sort(key=lambda i: (i["paragraph_id"], i["evidence_id"], i["reason"]))
@@ -295,8 +316,46 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                               if "sample" in x["reason"] or "specimen" in x["reason"] or "process" in x["reason"]]
     p2["unresolved_notes"] = [x["reason"] + " [" + x["evidence_id"] + "]" for x in issues
                               if "property" in x["reason"] or "measurement" in x["reason"] or "quantity" in x["reason"]]
-    return {"version": "1.0", "pass1": p1, "pass2": p2,
+    # Treat ontology-term ambiguities and assertion/context problems as
+    # separate typed objects; the source sentence stays in semantic_evidence.
+    term_inventory = build_ontology_term_inventory(structure, candidate_stage, selection, resolver, p1, p2)
+    by_eid = defaultdict(list)
+    for item in term_inventory:
+        by_eid[item['evidence_id']].append(item['id'])
+    questions = []
+    prompts = {
+        'unresolved assertion provenance or comparison scope':
+            'Identify who makes each assertion and whether any comparison is scientific or merely a discourse transition.',
+        'publication attribution ambiguous or mixed':
+            "Separate this study’s results from cited findings; identify which statement each citation supports.",
+        'same sentence contains current and cited study results':
+            'Identify which measurement belongs to the current paper and which is attributed to an earlier paper.',
+        'more than one possible measured property':
+            'Associate each explicitly mentioned scientific property with the supported measurement or explain missing links.',
+        'more than one possible technique':
+            'Determine whether techniques describe one combined experiment or separate activities.',
+        'unmatched or ambiguous ontology surface; context only':
+            'Explain the scientific meaning of unmatched terms in context without selecting an ontology class.',
+        'specimen reference lacks a unique local formula':
+            'Identify the specimen antecedent and processing state, or leave it unresolved.',
+        'measurement lacks an unambiguous specimen link':
+            'Determine which specimen was measured, only if the source provides sufficient support.',
+    }
+    for i in issues:
+        question = prompts.get(i['reason'], 'Determine the evidence-backed scientific association or explain why it remains unresolved.')
+        questions.append({'id': i['id'], 'evidence_id': i['evidence_id'],
+                          'paragraph_id': i['paragraph_id'],
+                          'issue_kind': i['issue_kind'], 'reason': i['reason'],
+                          'question': question, 'related_term_ids': list(dict.fromkeys(by_eid[i['evidence_id']])),
+                          'candidate_values': i['candidate_terms'][:12] if i['issue_kind'] == 'relation_context' else [],
+                          'priority': i['priority']})
+    return {"version": "1.1", "pass1": p1, "pass2": p2,
+            "ontology_term_candidates": term_inventory,
+            "assertion_context_questions": [q for q in questions if q['issue_kind']=='assertion_context'],
+            "context_questions": questions,
             "ambiguities": issues, "summary": {"materials": len(p1["materials"]),
             "samples": len(p1["samples"]), "process_steps": len(p1["process_steps"]),
-            "measurements": len(p2["measurements"]), "unresolved": len(issues)},
+            "measurements": len(p2["measurements"]), "unresolved": len(issues),
+            "ontology_term_candidates": len(term_inventory),
+            "assertion_context_questions": sum(q['issue_kind']=='assertion_context' for q in questions)},
             "mode": "algorithmic", "candidate_status": "unverified_source_candidates"}

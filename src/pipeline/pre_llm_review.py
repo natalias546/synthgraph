@@ -761,11 +761,48 @@ def set_relation_decision(review:dict,relation_id:str,decision:str,note:str='')-
 
 
 def reviewed_selection(structure:dict,candidate_stage:dict,review:dict,resolver)->dict:
-    """Apply concept/block choices to their members; explicit leaf overrides win."""
+    """Apply optional review decisions, without reviving stale source approvals.
+
+    If a previous saved review becomes stale, only its *source restrictions*
+    (exclude/context_only) may protect unchanged evidence while the user reviews
+    the migration. Unverifiable old restrictions block paid-stage selection:
+    silently discarding an earlier exclusion could send unwanted text to an LLM.
+    Old positive approvals, vision permissions and ontology hints remain inert.
+    """
     assert_current(review,structure,candidate_stage)
-    # Safe refresh creates a wholly new, unreviewed manifest; unconfirmed legacy
-    # proposals remain inert. Source packets may still be previewed independently.
     working=_copy.deepcopy(review)
+    refresh=review.get('refresh', {})
+    if refresh.get('status') == 'awaiting_confirmation':
+        for kind in ('blocks','evidence'):
+            for new_id, proposal in refresh.get('proposals', {}).get(kind, {}).items():
+                choice=proposal.get('decision', {}).get('decision')
+                if choice not in ('exclude','context_only'):
+                    continue
+                if not proposal.get('verified'):
+                    raise ReviewRequired(
+                        'An old explicit source exclusion or context-only decision cannot '
+                        'be verified after the source/ontology change. Inspect the '
+                        'backed-up review and confirm or discard its restrictions before '
+                        'building paid extraction packets.')
+                if new_id not in working.get(kind, {}):
+                    raise ReviewRequired('A prior source restriction lost its matching source ID.')
+                # Restrictive choices are not written back to the review manifest.
+                # They only constrain this run; approval remains optional.
+                working[kind][new_id] = {
+                    'decision': choice,
+                    'note': 'temporary safety restriction from unchanged old source',
+                    'review_status': 'not reviewed',
+                }
+        # Explicit restrictions that disappeared entirely must not be ignored:
+        # we cannot establish what new source passage, if any, replaced them.
+        removed_restrictions=refresh.get('removed_restrictions')
+        for kind in ('blocks','evidence'):
+            lost=(removed_restrictions or refresh.get('removed', {})).get(kind, [])
+            if lost:
+                old_backup = refresh.get('backup_file') or 'saved previous review'
+                raise ReviewRequired(
+                    'Previously reviewed source exclusions may have lost their evidence '
+                    f'anchor ({old_backup}). Confirm or discard the stale review before extraction.')
     for b in candidate_stage.get('evidence_blocks',[]):
         choice=review.get('blocks',{}).get(b['id'],{}).get('decision','pending')
         if choice not in EVIDENCE_DECISIONS or choice=='pending':continue
@@ -1234,7 +1271,22 @@ def refresh_review(path: Path, structure: dict, candidate_stage: dict,
     try:
         assert_current(previous, structure, candidate_stage)
     except ReviewRequired:
-        pass
+        # A *second* source change while an older review remains unconfirmed
+        # must not erase the first review's explicit source restrictions.
+        # Repeated calls against the SAME refreshed candidate stage are fine.
+        old_refresh = previous.get('refresh', {})
+        if old_refresh.get('status') == 'awaiting_confirmation':
+            prior_source_restrictions = any(
+                p.get('decision', {}).get('decision') in ('exclude', 'context_only')
+                for kind in ('evidence', 'blocks')
+                for p in old_refresh.get('proposals', {}).get(kind, {}).values()
+            ) or any(old_refresh.get('removed_restrictions', {}).get(kind)
+                     for kind in ('evidence', 'blocks'))
+            if prior_source_restrictions:
+                raise ReviewRequired(
+                    'The prior source review already has unconfirmed explicit exclusions. '
+                    'Confirm or discard its migration before refreshing it again; otherwise '
+                    'the original source restrictions could be lost.')
     else:
         return {'status': 'current', 'review': previous,
                 'summary': review_summary(previous, candidate_stage), 'backup_path': None}
@@ -1254,6 +1306,12 @@ def refresh_review(path: Path, structure: dict, candidate_stage: dict,
         'previous_candidate_fingerprint': previous.get('candidate_fingerprint'),
         'previous_review_version': previous.get('review_version'),
         'proposals': diff['proposals'], 'removed': diff['removed'], 'counts': counts,
+        'removed_restrictions': {
+            kind: [old_id for old_id in diff['removed'][kind]
+                   if previous.get(kind, {}).get(old_id, {}).get('decision')
+                   in ('exclude', 'context_only')]
+            for kind in ('blocks', 'evidence')
+        },
         'backup_file': None, 'confirmed_at': None,
     }
     if dry_run:

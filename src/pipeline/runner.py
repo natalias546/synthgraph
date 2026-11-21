@@ -16,7 +16,6 @@ from .export import GraphBuilder, write_ontology_gaps, write_review_queue
 from .ingest import ingest_pdf
 from .io_utils import StageStore, paper_id_from_filename, read_json, sha256_file, sha256_json, write_json
 from .observations import write_observations
-from .materials_link import MPLookup, link_paper, write_links_csv
 from .llm import ClaudeExtractor
 from ..ontology_loader import Ontology, Profile
 from ..ontology_resolver import OntologyResolver, annotate_validation
@@ -29,10 +28,10 @@ from .pre_llm_review import (make_candidates, read_or_create_review, reviewed_se
                              review_summary, approved_documents, apply_reviewed_mappings, refresh_review, ReviewRequired)
 from .validate import validate_paper
 
-PIPELINE_VERSION = "0.9.0"  # selectable algorithmic Pass 1/2 and context-only LLM
+PIPELINE_VERSION = "0.9.3"  # source-grounded reconciliation, optional overrides, selective escalation
 # The Docling conversion is unchanged; reuse the v0.8.1 ingest cache.
 INGEST_CACHE_VERSION = "0.8.1"
-STAGES = ["ingest", "structure", "pre_llm_candidates", "human_review", "algorithmic_registry", "visuals", "pass1", "pass2", "pass3", "ontology_resolve", "validate", "resolve", "materials_link"]
+STAGES = ["ingest", "structure", "pre_llm_candidates", "human_review", "algorithmic_registry", "visuals", "pass1", "pass2", "pass3", "context_reconcile", "semantic_escalation", "ontology_resolve", "validate", "post_llm_review", "resolve"]
 
 
 class Pipeline:
@@ -88,12 +87,6 @@ class Pipeline:
             from .docling_ingest import DoclingParser
             self._docling = DoclingParser(self.cfg.docling)
         return self._docling
-
-    @cached_property
-    def mp_lookup(self) -> MPLookup:
-        """Materials Project formula search (cached under data/cache/mp/). Key: MP_API_KEY."""
-        return MPLookup(self.cfg.cache_dir / "mp", db_version=self.cfg.mp_db_version,
-                        allow_live=self.cfg.mp_allow_live)
 
     # ------------------------------------------------------------------
     def papers(self) -> list[Path]:
@@ -203,7 +196,7 @@ class Pipeline:
                 "algorithmic_registry",
                 {"up": fp_candidates, "review": selection["review_fingerprint"],
                  "mode": self.cfg.extraction_mode},
-                lambda: build_algorithmic_registry(st, candidates, selection))
+                lambda: build_algorithmic_registry(st, candidates, selection, self.ontology_resolver))
         else:
             registry, fp_registry = stage(
                 "algorithmic_registry", {"up": fp_candidates, "mode": "four_pass"},
@@ -277,16 +270,73 @@ class Pipeline:
             p3, fp3 = stage("pass3", {**llm_fp, "up": fp2},
                             lambda: X.run_pass3(self.llm, self.schemas, self.system,
                                                 docs, self.fewshot, self.profile, p1, p2, pid))
+        if self.cfg.extraction_mode == "algorithmic":
+            from .payload_manifest import save_immutable_snapshot
+            preflight_snapshot = save_immutable_snapshot(store.dir, "preflight_package", {
+                "documents": docs, "algorithmic_registry": registry,
+                "selected_primary_sentence_ids": [e["id"] for e in selection.get("extract", [])],
+                "ontology_profile": self.ontology_resolver.fingerprint,
+            })
+            pass3_snapshot = save_immutable_snapshot(store.dir, "original_pass3", p3)
+            write_json(store.dir / "preflight_package_manifest.json", {
+                "paper_id": pid, "source_snapshot": preflight_snapshot,
+                "original_llm_output_snapshot": pass3_snapshot,
+                "immutable_snapshots": True,
+            })
+        if stop_at < STAGES.index("context_reconcile"):
+            return out
+        if self.cfg.extraction_mode == "algorithmic":
+            from .context_reconcile import reconcile_context
+            reconciliation, fp_reconcile = stage("context_reconcile",
+                {"up": fp3, "registry": fp_registry},
+                lambda: reconcile_context(registry, p3, st))
+        else:
+            reconciliation, fp_reconcile = stage("context_reconcile", {"up": fp3, "mode": "four_pass"},
+                lambda: {"extraction": p3, "skipped": True})
+        if stop_at < STAGES.index("semantic_escalation"):
+            return out
+        # Additional paid semantic clarification is OFF by default. Even when
+        # enabled it is bounded and does not rewrite the original provider reply.
+        if self.cfg.extraction_mode == "algorithmic" and self.cfg.allow_semantic_escalation:
+            from .semantic_escalation import run_semantic_escalation
+            from .context_reconcile import reconcile_context
+            answered = {a.get('ambiguity_id') for a in reconciliation.get('audit', [])
+                        if a.get('status') in ('context_supported', 'already_represented')}
+            unresolved = [a['id'] for a in registry.get('ambiguities', [])
+                          if a.get('id') not in answered]
+            escalation, fp_esc = stage("semantic_escalation",
+                {"up": fp_reconcile, "unresolved": sha256_json(unresolved),
+                 "budget": self.cfg.semantic_escalation_max_usd,
+                 "limit": self.cfg.semantic_escalation_max_questions,
+                 "model": self.cfg.model},
+                lambda: run_semantic_escalation(self.llm, registry, st, self.cfg, pid, unresolved))
+            if escalation.get('context_assessments'):
+                extra = {**reconciliation['extraction'],
+                         'context_assessments': reconciliation['extraction'].get('context_assessments', [])
+                                                + escalation['context_assessments']}
+                reconciled_extraction = reconcile_context(registry, extra, st)['extraction']
+            else:
+                reconciled_extraction = reconciliation['extraction']
+        else:
+            escalation, fp_esc = stage("semantic_escalation", {"up": fp_reconcile, "enabled": False},
+                                       lambda: {"skipped": True, "reason": "disabled_or_baseline"})
+            reconciled_extraction = reconciliation['extraction']
         if stop_at < STAGES.index("ontology_resolve"):
             return out
-        # Resolve source scientific terms against the v11 OWL vocabulary without an
-        # additional model call. Only unique exact labels/approved aliases get IRIs.
+        from .post_llm_review import read_mapping_decisions, apply_mapping_overrides
+        overrides_path = store.dir / "mapping_decisions.json"
+        decisions = read_mapping_decisions(overrides_path) if self.cfg.extraction_mode == 'algorithmic' else {'decisions': []}
+        decisions_hash = sha256_json(decisions)
+        def do_resolve():
+            result = self.ontology_resolver.resolve_extraction(
+                {"pass1": p1, "pass2": p2, "pass3": reconciled_extraction})
+            result = apply_reviewed_mappings(result, selection, self.ontology_resolver)
+            if self.cfg.extraction_mode == 'algorithmic':
+                result = apply_mapping_overrides(result, decisions, self.ontology_resolver, st)
+            return result
         aligned, fp_aligned = stage("ontology_resolve",
-                                    {"up": fp3, "resolver": self.ontology_resolver.fingerprint},
-                                    lambda: apply_reviewed_mappings(
-                                        self.ontology_resolver.resolve_extraction(
-                                            {"pass1": p1, "pass2": p2, "pass3": p3}),
-                                        selection, self.ontology_resolver))
+            {"up": fp_esc, "resolver": self.ontology_resolver.fingerprint,
+             "decisions": decisions_hash}, do_resolve)
         if stop_at < STAGES.index("validate"):
             return out
 
@@ -301,23 +351,99 @@ class Pipeline:
         val, fp_val = stage("validate", {"up": fp_aligned,
                                        "profile": sha256_json(self.profile.summary()),
                                        "min_conf": self.cfg.min_confidence_for_auto_accept}, do_validate)
+        if stop_at < STAGES.index("post_llm_review"):
+            return out
+        if self.cfg.extraction_mode == 'algorithmic':
+            from .post_llm_review import build_post_llm_manifest
+            # Save mapping dependencies in a separate machine artifact;
+            # mapping_decisions.json remains an explicit, independent overlay.
+            old_mapping_manifest = store.load('post_llm_review')
+            manifest, fp_manifest = stage('post_llm_review',
+                {'up': fp_val, 'decisions': decisions_hash},
+                lambda: build_post_llm_manifest(val, aligned, st, self.ontology_resolver,
+                                                decisions, old_mapping_manifest))
+        else:
+            manifest, fp_manifest = stage('post_llm_review', {'up': fp_val, 'mode': 'four_pass'},
+                                          lambda: {'skipped': True, 'mode': 'four_pass'})
+        if self.cfg.extraction_mode == 'algorithmic':
+            from .payload_manifest import save_immutable_snapshot
+            save_immutable_snapshot(store.dir, 'post_llm_review', manifest)
         if stop_at < STAGES.index("resolve"):
             return out
-        res, fp_res = stage("resolve", {"up": fp_val}, lambda: resolve_paper(val))
-        # Optional enrichment: link materials to Materials Project entries (computed reference data;
-        # no Claude call). Runs when cfg.mp_link is set, or when asked for explicitly with
-        # until="materials_link". A lookup failure is recorded per material, never raised.
-        if self.cfg.mp_link or until == "materials_link":
-            stage("materials_link", {"up": fp_res, "mp": self.mp_lookup.fingerprint()},
-                  lambda: link_paper(res, st, self.mp_lookup))
+        stage("resolve", {"up": fp_manifest}, lambda: resolve_paper(val))
         out["meta"] = {"title": st["title"], "pdf": pdf.name, "sha256": pdf_hash,
                        "extraction_mode": self.cfg.extraction_mode,
                        "review_fingerprint": selection["review_fingerprint"],
                        "selected_primary_sentence_ids": [e["id"] for e in selection["extract"]],
                        "approved_primary_sentence_ids": [e["id"] for e in selection["extract"]],
                        "approved_visual_paragraph_ids": selection["approved_visuals"],
-                       "documents": [{"chunk": d["chunk"], "chars": d["chars"]} for d in docs]}
+                       "documents": [{"chunk": d["chunk"], "chars": d["chars"]} for d in docs],
+                       "provider_usage": [u for u in getattr(self.llm, 'ledger', [])
+                                          if u.get('paper_id') == pid]}
         return out
+
+    def recompute_local_mappings(self, paper_id: str) -> dict:
+        """Revalidate changed mappings from SAVED passes, with no model client or PDF parsing.
+
+        This safe path never invokes run_paper(), _ask_chunks(), or Claude.
+        Use after editing mapping_decisions.json or updating the active OWL.
+        """
+        if self.cfg.extraction_mode != 'algorithmic':
+            raise ValueError('Mapping-only recomputation is supported in algorithmic mode')
+        store = StageStore(self.cfg.outputs_dir, paper_id)
+        cached = {s: store.load(s) for s in ('structure', 'pre_llm_candidates',
+                                            'algorithmic_registry', 'pass1', 'pass2', 'pass3', 'visuals')}
+        required = ('structure', 'pre_llm_candidates', 'algorithmic_registry', 'pass1', 'pass2', 'pass3')
+        missing = [x for x in required if cached[x] is None]
+        if missing:
+            raise FileNotFoundError('Missing saved stages for local recompute: '+', '.join(missing))
+        st = cached['structure']; c = cached['pre_llm_candidates']
+        selection = self._selection(st, c, store.dir / 'pre_llm_review.json')
+        from .context_reconcile import reconcile_context
+        from .post_llm_review import (read_mapping_decisions, apply_mapping_overrides,
+                                       build_post_llm_manifest)
+        raw = reconcile_context(cached['algorithmic_registry'], cached['pass3'], st)
+        escalated = store.load('semantic_escalation') or {}
+        if escalated.get('context_assessments'):
+            enhanced = {**raw['extraction'],
+                        'context_assessments': raw['extraction'].get('context_assessments', [])
+                                                + escalated['context_assessments']}
+            p3 = reconcile_context(cached['algorithmic_registry'], enhanced, st)['extraction']
+        else:
+            p3 = raw['extraction']
+        original = {'pass1': cached['pass1'], 'pass2': cached['pass2'], 'pass3': p3}
+        aligned = apply_reviewed_mappings(self.ontology_resolver.resolve_extraction(original),
+                                          selection, self.ontology_resolver)
+        decisions = read_mapping_decisions(store.dir / 'mapping_decisions.json')
+        aligned = apply_mapping_overrides(aligned, decisions, self.ontology_resolver, st)
+        from collections import defaultdict
+        cues = defaultdict(set)
+        for ev in st.get('semantic_evidence', []):
+            cues[ev['paragraph_id']].update(ev.get('scientific_roles', []))
+        vis = cached['visuals'] or {'overrides': {}, 'added': []}
+        paragraphs = [{**p, **vis.get('overrides', {}).get(p['id'], {}),
+                       'scientific_cues': sorted(cues[p['id']])} for p in st['paragraphs']]
+        paragraphs += vis.get('added', [])
+        val = validate_paper(aligned, paragraphs, self.profile,
+                             self.cfg.min_confidence_for_auto_accept,
+                             approved_primary_sentence_ids=(None if selection.get('full_paper') else
+                             {e['id'] for e in selection.get('extract', [])}),
+                             approved_visual_paragraph_ids=set(selection.get('approved_visuals', [])))
+        val = annotate_validation(val, aligned)
+        old_manifest = store.load('post_llm_review')
+        manifest = build_post_llm_manifest(val, aligned, st, self.ontology_resolver,
+                                           decisions, old_manifest)
+        key = sha256_json({'source': cached['pass3'].get('_fingerprint'),
+                          'decisions': decisions, 'ontology': self.ontology_resolver.fingerprint})
+        store.save('ontology_resolve', aligned, key)
+        store.save('validate', val, key)
+        store.save('post_llm_review', manifest, key)
+        from .payload_manifest import save_immutable_snapshot
+        save_immutable_snapshot(store.dir, 'post_llm_review', manifest)
+        final = store.save('resolve', resolve_paper(val), key)
+        return {'paper_id': paper_id, 'ontology_resolve': aligned, 'validate': val,
+                'post_llm_review': manifest, 'resolve': final,
+                'llm_calls': 0, 'recalculation': 'local_only'}
 
     def _selection(self, st, candidates, review_path) -> dict:
         """What Claude may read. With Config.pre_llm_review off: the whole paper and every table/figure crop
@@ -461,26 +587,36 @@ class Pipeline:
                               and (p["kind"] == "table" or
                                    p.get("caption_of", "").startswith("table"))})
         registry_tokens = 0
+        registry_tokens_by_chunk = []
+        algorithmic_inputs_by_chunk = []
         if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
             from .algorithmic_extraction import build_algorithmic_registry
-            from .algorithmic_context import _registry_view
-            import json
+            from .algorithmic_context import planned_context_inputs
             candidates = package.get("candidates")
             if candidates is None:
                 candidates = StageStore(self.cfg.outputs_dir, pid).load("pre_llm_candidates") if hasattr(self.cfg, "outputs_dir") else None
             if candidates is None:
                 raise ValueError("Algorithmic preflight cost requires candidate-stage data. "
                                  "Add 'candidates': cand_review to preflight_package")
-            fresh = build_algorithmic_registry(st, candidates, selection)
+            fresh = build_algorithmic_registry(st, candidates, selection, self.ontology_resolver)
             supplied = package.get("algorithmic_registry")
-            if supplied is not None and supplied.get("summary") != fresh.get("summary"):
+            if supplied is not None and sha256_json({k: supplied.get(k) for k in fresh}) != sha256_json(fresh):
                 raise ValueError("Algorithmic registry changed; rerun preflight before costing")
-            amb = fresh["ambiguities"]
-            registry_tokens = count(json.dumps(_registry_view(fresh), ensure_ascii=False)
-                                    + json.dumps(amb, ensure_ascii=False))
+            plans = planned_context_inputs(fresh, st, docs)
+            algorithmic_inputs_by_chunk = [{
+                'source3a_tokens': count(p['source3a']),
+                'task3a_tokens': count(p['task3a']),
+                'source3b_tokens': count(p['source3b']) if p['run3b'] else 0,
+                'task3b_tokens': count(p['task3b']) if p['run3b'] else 0,
+                'run3b': p['run3b'],
+            } for p in plans]
+            registry_tokens_by_chunk = [p['task3a_tokens'] for p in algorithmic_inputs_by_chunk]
+            registry_tokens = sum(registry_tokens_by_chunk)
         rows = [{"paper_id": pid,
                  "doc_tokens": [count(d["text"]) for d in docs] if passes else [],
                  "registry_tokens": registry_tokens,
+                 "registry_tokens_by_chunk": registry_tokens_by_chunk,
+                 "algorithmic_inputs_by_chunk": algorithmic_inputs_by_chunk,
                  "images": images,
                  "saved": False}]
         outputs = cost.output_range(cost.observed_outputs(self.cfg.cache_dir, self.cfg.model))
@@ -490,11 +626,24 @@ class Pipeline:
         result["extraction_mode"] = getattr(self.cfg, "extraction_mode", "four_pass")
         result["packet_count"] = len(docs)
         result["packet_sha256"] = sha256_json([d["text"] for d in docs])
+        if (getattr(self.cfg, 'extraction_mode', 'four_pass') == 'algorithmic'
+                and getattr(self.cfg, 'allow_semantic_escalation', False)):
+            from .semantic_escalation import plan_semantic_escalation
+            plan = plan_semantic_escalation(fresh, st, self.cfg)
+            potential = min(self.cfg.semantic_escalation_max_usd,
+                            plan.get('cost_upper_usd', 0.0)) if plan.get('will_call') else 0.0
+            result['escalation_potential_high_usd'] = potential
+            result['high_usd'] += potential
+            if result['rows']:
+                result['rows'][0]['high_usd'] += potential
         result["text"] = cost.summary_text(self.cfg.model, system_tokens,
                                             count.exact, outputs, result)
         result["text"] += ("\n  input: EXACT preflight preview packets "
                             f"({len(docs)} chunks; hypothetical fresh extraction, "
                             "not zeroed by an existing cached run)")
+        if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
+            result["text"] += ("\n  3b input is a preflight projection; context links generated "
+                               "by 3a can expand the second request. Actual usage is authoritative.")
         if images:
             result["text"] += ("\n  Note: opted-in vision can create extra "
                                "transcription text packets not in this preview.")
@@ -540,22 +689,48 @@ class Pipeline:
                     images = len({p["page"] for p in st["paragraphs"] if p["id"] in approved_assets
                                   and (p["kind"] == "table" or p.get("caption_of", "").startswith("table"))})
             registry_tokens = 0
+            registry_tokens_by_chunk = []
+            algorithmic_inputs_by_chunk = []
             if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
                 from .algorithmic_extraction import build_algorithmic_registry
-                from .algorithmic_context import _registry_view
-                import json
+                from .algorithmic_context import planned_context_inputs
                 c = StageStore(self.cfg.outputs_dir, pid).load("pre_llm_candidates")
                 if c is None:
                     raise ValueError("Missing pre_llm_candidates stage for algorithmic costing")
-                r = build_algorithmic_registry(st, c, selection)
-                registry_tokens = count(json.dumps(_registry_view(r), ensure_ascii=False)
-                                        + json.dumps(r["ambiguities"], ensure_ascii=False))
+                r = build_algorithmic_registry(st, c, selection, self.ontology_resolver)
+                plans = planned_context_inputs(r, st, docs)
+                algorithmic_inputs_by_chunk = [{
+                    'source3a_tokens': count(p['source3a']),
+                    'task3a_tokens': count(p['task3a']),
+                    'source3b_tokens': count(p['source3b']) if p['run3b'] else 0,
+                    'task3b_tokens': count(p['task3b']) if p['run3b'] else 0,
+                    'run3b': p['run3b'],
+                } for p in plans]
+                registry_tokens_by_chunk = [p['task3a_tokens'] for p in algorithmic_inputs_by_chunk]
+                registry_tokens = sum(registry_tokens_by_chunk)
             rows.append({"paper_id": pid, "doc_tokens": [count(d["text"]) for d in docs] if passes else [],
                          "registry_tokens": registry_tokens,
+                         "registry_tokens_by_chunk": registry_tokens_by_chunk,
+                         "algorithmic_inputs_by_chunk": algorithmic_inputs_by_chunk,
                          "images": images, "saved": self._pass_saved(pid, st, passes, selection)})
         outputs = cost.output_range(cost.observed_outputs(self.cfg.cache_dir, self.cfg.model))
         result = cost.estimate(self.cfg.model, system_tokens, rows, outputs,
                                passes, mode=getattr(self.cfg, "extraction_mode", "four_pass"))
+        if (getattr(self.cfg, 'extraction_mode', 'four_pass') == 'algorithmic'
+                and getattr(self.cfg, 'allow_semantic_escalation', False)):
+            from .semantic_escalation import plan_semantic_escalation
+            possible = 0.0
+            for row, (pdf, pid, st, selection) in zip(result['rows'], approved):
+                candidate = StageStore(self.cfg.outputs_dir, pid).load('pre_llm_candidates')
+                reg = build_algorithmic_registry(st, candidate, selection, self.ontology_resolver)
+                plan = plan_semantic_escalation(reg, st, self.cfg)
+                high = min(self.cfg.semantic_escalation_max_usd,
+                           plan.get('cost_upper_usd', 0.0)) if plan.get('will_call') else 0.0
+                row['escalation_potential_high_usd'] = high
+                row['high_usd'] += high
+                possible += high
+            result['high_usd'] += possible
+            result['escalation_potential_high_usd'] = possible
         result["text"] = cost.summary_text(self.cfg.model, system_tokens, count.exact, outputs, result)
         if show:
             print(result["text"], flush=True)
@@ -614,34 +789,15 @@ class Pipeline:
         return {"results": results, "errors": errors}
 
     # ------------------------------------------------------------------
-    def link_materials(self, results: dict, force: bool = False) -> dict:
-        """Run only the materials_link stage for papers that already have a saved `resolve` output.
-
-        Nothing earlier is re-run and no Claude call is made, so this is safe on a finished batch
-        (e.g. after load_results). Uses the same fingerprint as run_paper, so both share one saved
-        stage. Updates `results` in place and returns it."""
-        for pid, r in results.items():
-            res, st = r.get("resolve"), r.get("structure")
-            if not res or not st:
-                continue
-            store = StageStore(self.cfg.outputs_dir, pid)
-            fp = sha256_json({"v": PIPELINE_VERSION, "stage": "materials_link",
-                              "up": res.get("_fingerprint"), "mp": self.mp_lookup.fingerprint()})
-            cached = None if force else store.load("materials_link", fp)
-            r["materials_link"] = cached if cached is not None else store.save(
-                "materials_link", link_paper(res, st, self.mp_lookup), fp)
-        return results
-
     def export(self, results: dict, out_dir: Path | None = None, prune_classes=True) -> dict:
         """Write data/graph/: nodes.jsonl, relationships.jsonl, graph.ttl, review_queue.csv,
         ontology_gaps.csv, run_manifest.json."""
         out_dir = Path(out_dir or self.cfg.graph_dir)
         resolved = {pid: r["resolve"] for pid, r in results.items() if "resolve" in r}
-        links = {pid: r["materials_link"] for pid, r in results.items() if r.get("materials_link")}
         def graph_for(statuses, destination):
             gb = GraphBuilder(self.profile, include_statuses=statuses)
             for pid, res in resolved.items():
-                gb.add_paper(pid, results[pid].get("meta", {}), res, links=links.get(pid))
+                gb.add_paper(pid, results[pid].get("meta", {}), res)
             if prune_classes:
                 gb.prune_unused_classes()
             info = gb.write(destination)
@@ -652,9 +808,7 @@ class Pipeline:
         info = graph_for(("auto_accepted",), out_dir)
         candidate_dir = out_dir / "candidates"
         info["candidate_graph"] = graph_for(("auto_accepted", "needs_review"), candidate_dir)
-        info["review_queue_rows"] = write_review_queue(resolved, out_dir / "review_queue.csv", links=links)
-        if links:
-            info["materials_link_rows"] = write_links_csv(links, out_dir / "materials_links.csv")
+        info["review_queue_rows"] = write_review_queue(resolved, out_dir / "review_queue.csv")
         info["ontology_gap_rows"] = len(write_ontology_gaps(resolved, out_dir / "ontology_gaps.csv"))
         write_json(out_dir / "run_manifest.json", self.manifest())
         return info

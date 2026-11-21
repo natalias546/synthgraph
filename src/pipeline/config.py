@@ -42,6 +42,12 @@ class Config:
                                                # before the next paper reaches the same pass
     max_cost_usd: float | None = None          # stop before any Claude call if the high cost estimate is above this
 
+    # Optional paid second-stage ambiguity clarification (default: OFF).
+    # Mapping-specific local ontology resolution never requires this stage.
+    allow_semantic_escalation: bool = False
+    semantic_escalation_max_usd: float = 0.25
+    semantic_escalation_max_questions: int = 3
+
     # Pre-LLM human review (src/pipeline/pre_llm_review.py)
     pre_llm_review: bool = True                # False: Claude reads the full paper and every table/figure crop
                                                # (subject to table_vision/figure_vision). True: Claude reads only
@@ -53,13 +59,6 @@ class Config:
 
     # Validation
     min_confidence_for_auto_accept: float = 0.85
-
-    # Materials Project linking (src/pipeline/materials_link.py; no Claude call, free API)
-    mp_link: bool = False                      # True: after `resolve`, check formulas and link materials to MP
-                                               # entries (computed reference data). Key: MP_API_KEY in .env
-    mp_db_version: str | None = None           # pin an MP database release (e.g. "2025.09.25") for reproducible
-                                               # runs; None = current release (cached responses are reused)
-    mp_allow_live: bool = True                 # False = use cached MP responses only
 
     extra: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
@@ -86,6 +85,8 @@ class Config:
                 self.notes = [str(exc)]
         if self.extraction_mode not in ("four_pass", "algorithmic"):
             raise ValueError("extraction_mode must be 'four_pass' or 'algorithmic'")
+        if self.semantic_escalation_max_usd < 0 or not 0 <= self.semantic_escalation_max_questions <= 10:
+            raise ValueError("Invalid semantic escalation budget or question limit")
         if self.ontology_file is not None:
             self.ontology_file = Path(self.ontology_file)
         for d in (self.outputs_dir, self.cache_dir, self.graph_dir, self.resolution_dir):
@@ -136,8 +137,7 @@ def load_env(project_root: Path) -> None:
 
 def software_versions() -> dict:
     out = {"python": platform.python_version(), "platform": platform.platform()}
-    for pkg in ("anthropic", "pdfplumber", "pydantic", "rdflib", "owlready2", "pint", "rank-bm25", "pandas", "neo4j",
-                "mp-api", "pymatgen"):
+    for pkg in ("anthropic", "pdfplumber", "pydantic", "rdflib", "owlready2", "pint", "rank-bm25", "pandas", "neo4j"):
         try:
             out[pkg] = importlib.metadata.version(pkg)
         except importlib.metadata.PackageNotFoundError:
