@@ -231,8 +231,28 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         pol = obj.get("polarity")
         if pol in ("negated", "hypothetical"):
             notes.append(f"polarity={pol}")
-        status = "rejected" if issues else (
-            "auto_accepted" if not notes and (obj.get("confidence") or 0) >= min_conf else "needs_review")
+        # Non-blocking documentation / class-gap notes are tracked separately
+        # from evidence failures and semantic safety checks. These warnings do
+        # not erase an otherwise grounded and correctly typed observation.
+        informational = ("class not in ontology (gap)",
+                         "algorithmic measurement association is provisional",
+                         "quote only matches after normalization",
+                         "quote found in a different paragraph")
+        review_notes = [n for n in notes if not n.startswith(informational)]
+        firmly_grounded = (bool(anchors) and all(a.get("anchor") == "exact" and
+                            a.get("literal_match", True) for a in anchors))
+        if issues:
+            status = "rejected"
+        elif review_notes:
+            status = "needs_review"
+        elif (obj.get("confidence") or 0) >= min_conf:
+            status = "auto_accepted"
+        elif firmly_grounded:
+            # Lower confidence is NOT proof of an ontology mismatch. Preserve
+            # the extraction as a candidate; canonical graph remains stricter.
+            status = "candidate_accepted"
+        else:
+            status = "needs_review"
         return {"kind": kind, "id": obj.get("id"), "status": status, "issues": issues, "notes": notes,
                 "evidence_anchors": anchors, "ontology_gap": gap, "verified_semantic_truth": False, "data": obj}
 
@@ -253,7 +273,7 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
                                         for a in pv["evidence_anchors"]] or [set()])
                 if not (_fmt_number(prm["value"]) & ev_nums):
                     pv["notes"].append("numeric value not found in evidence paragraph")
-                    pv["status"] = "needs_review" if pv["status"] == "auto_accepted" else pv["status"]
+                    pv["status"] = "needs_review" if pv["status"] in ("auto_accepted", "candidate_accepted") else pv["status"]
             si = normalize_quantity(prm.get("value"), prm.get("unit"))
             prm["value_si"], prm["unit_si"], prm["unit_normalized"] = si
             pv["parent_id"] = p["id"]
@@ -292,7 +312,12 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         if m.get("value") is not None and m.get("value_max") is not None and m["value_max"] < m["value"]:
             it["notes"].append("value_max < value")
         m["value_si"], m["unit_si"], m["unit_normalized"] = normalize_quantity(m.get("value"), m.get("unit"))
-        if it["notes"] and it["status"] == "auto_accepted":
+        # A provisional *association* can be recorded without treating the
+        # ontology-class assignment as wrong. But numeric/provenance anomalies
+        # and missing sample identity remain reviewable.
+        informational = {"algorithmic measurement association is provisional",
+                         "technique not in ontology (gap)"}
+        if any(note not in informational for note in it["notes"]) and it["status"] in ("auto_accepted", "candidate_accepted"):
             it["status"] = "needs_review"
         items.append(it)
     for e in p3["entities"]:
@@ -301,9 +326,15 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         it = check("application", a, "ontology_class", "application",
                    refs=[("material_ids", ["material"]), ("sample_ids", ["sample"])])
         if a.get("application_status") != "demonstrated":
-            it["notes"].append("application is not demonstrated in this publication")
-        if it["notes"] and it["status"] == "auto_accepted":
+            it["notes"].append("qualified_application_status=" + str(a.get("application_status") or "unclear"))
+            # Proposed use is a valid scientific *proposal*, never proof of a
+            # demonstrated device. The status is preserved for graph filtering.
+        if a.get("application_status") in ("unclear", "negated") and it["status"] in ("auto_accepted", "candidate_accepted"):
             it["status"] = "needs_review"
+        elif a.get("application_status") != "demonstrated" and it["status"] == "auto_accepted":
+            # Proposed/cited applications belong in the candidate graph only;
+            # no demonstrated device or outcome has been established.
+            it["status"] = "candidate_accepted"
         items.append(it)
     for u in p3.get("unresolved_terms", []):
         it = check("unresolved_term", u)
@@ -348,19 +379,47 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             it["status"] = "needs_review"
         items.append(it)
 
-    # Context links without a unique, valid OWL predicate are explicitly
-    # candidate-graph records. They are never promoted to canonical edges.
+    # The exact ontology predicate check is independent of claim grounding.
+    # Unsupported contextual predicates do not become canonical OWL triples,
+    # but can be source-grounded statements in the candidate graph.
+    already = set()
     for i, link in enumerate(p3.get('context_links', []), 1):
         if link.get('resolution_status') == 'exact_profile_predicate':
             continue
-        anchors = [anch.anchor(e) for e in link.get('evidence', [])]
+        rid = f'CTXREL{i}'
+        claim = next((c for c in p3.get('claims', []) if c.get('id') == rid), None)
+        d = claim or {**link, 'id': rid,
+                      'semantic_relation': 'unclassified_relation',
+                      'ontology_predicate_iri': None, 'graph_tier': 'candidate'}
+        anchors = [anch.anchor(e) for e in d.get('evidence', [])]
+        grounded = bool(anchors) and all(a.get('anchor') == 'exact' and
+                                             a.get('literal_match', True) for a in anchors)
+        notes = ([] if grounded else ['context_claim_lacks_literal_source_grounding'])
         items.append({
-            'kind': 'context_relation_candidate', 'id': f'CTXREL{i}',
-            'status': 'needs_review', 'issues': [],
-            'notes': ['unresolved_ontology_predicate_or_endpoints'],
-            'evidence_anchors': anchors,
+            'kind': 'context_relation_candidate', 'id': rid,
+            'status': 'candidate_accepted' if grounded else 'needs_review',
+            'issues': [], 'notes': notes, 'evidence_anchors': anchors,
             'ontology_gap': None, 'verified_semantic_truth': False,
-            'data': {**link, 'id': f'CTXREL{i}', 'confidence': link.get('probability')},
+            'graph_tier': 'candidate', 'data': d,
+        })
+        already.add(rid)
+    # Non-application records are preserved as scientific statements instead
+    # of being forced into the application ontology subtree.
+    for claim in p3.get('claims', []):
+        if claim.get('id') in already:
+            continue
+        if claim.get('id', '').startswith('CTXREL'):
+            continue
+        anchors = [anch.anchor(e) for e in claim.get('evidence', [])]
+        grounded = bool(anchors) and all(a.get('anchor') == 'exact' and
+                                            a.get('literal_match', True) for a in anchors)
+        items.append({
+            'kind': 'qualified_claim', 'id': claim.get('id'),
+            'status': 'candidate_accepted' if grounded else 'needs_review',
+            'issues': [],
+            'notes': [] if grounded else ['qualified_claim_lacks_literal_source_grounding'],
+            'evidence_anchors': anchors, 'ontology_gap': None,
+            'verified_semantic_truth': False, 'graph_tier': 'candidate', 'data': claim,
         })
 
     gaps = [dict(it["ontology_gap"], item=it["id"], kind=it["kind"]) for it in items if it.get("ontology_gap")]

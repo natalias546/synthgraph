@@ -16,6 +16,7 @@ from .io_utils import sha256_json, read_json
 from .mapping_dependencies import (mapping_id, mapping_dependency, source_hash,
                                     record_by_id, invalidated_mapping_ids)
 from .review_priority import rank_mapping
+from ..ontology_resolver.resolver import normalize
 
 CLASS_ROLES = {
     'material': ('ontology_class', 'ontology_iri', 'proposed_class_label'),
@@ -125,6 +126,12 @@ def build_post_llm_manifest(validated: dict, resolved: dict, structure: dict, re
         status = report.get('status')
         if status in ('exact_match','reviewed_override'):
             mapping_status = 'unique_exact' if status == 'exact_match' else 'reviewed_override'
+        elif status in ('broad_instance_type', 'typed_instance', 'existing_instance_type'):
+            mapping_status = 'broad_typed'
+        elif status == 'qualified_claim':
+            mapping_status = 'qualified_claim'
+        elif status == 'qualified_mention':
+            mapping_status = 'untyped_mention'
         elif status == 'ambiguous':
             mapping_status = 'ambiguous'
         elif status == 'context_rejected':
@@ -142,17 +149,52 @@ def build_post_llm_manifest(validated: dict, resolved: dict, structure: dict, re
             'source_term': report.get('term'), 'matched_iri': report.get('matched_iri'),
             'candidate_iris': [c.get('iri') for c in report.get('candidates', []) if c.get('iri')],
             'mapping_status': mapping_status, 'validation_status': validation.get('status'),
-            'reason': report.get('reason'), 'review_status': 'reviewed' if reviewed else 'not reviewed',
+            'evidence_status': validation.get('evidence_status', 'uncertain'),
+            'alignment_status': validation.get('alignment_status', 'unresolved'),
+            'assertion_status': validation.get('assertion_status', 'direct_or_reported'),
+            'graph_tier': validation.get('graph_tier', report.get('graph_tier','candidate')),
+            'reason': report.get('reason'),
+            'review_status': ('reviewed' if reviewed else
+                              'not_required' if mapping_status in ('unique_exact','broad_typed','qualified_claim','untyped_mention')
+                              else 'not reviewed'),
             'source_fingerprint': source,
             'dependencies': mapping_dependency(report, resolved, structure, resolver),
         }
         item.update(rank_mapping(item))
         mappings.append(item)
+    # Review by DISTINCT scientific term / ontology neighborhood, not one row
+    # per repeated sentence. The full per-record audit remains in mappings.
+    groups = {}
+    for row in mappings:
+        if row['review_status'] == 'not_required':
+            continue
+        key = (row['role'], row['group'], normalize(row['source_term']), row['mapping_status'])
+        group = groups.setdefault(key, {
+            'role': row['role'], 'group': row['group'], 'source_term': row['source_term'],
+            'mapping_status': row['mapping_status'], 'mapping_ids': [], 'record_ids': [],
+            'review_priority_score': 0, 'review_priority_reasons': [],
+        })
+        group['mapping_ids'].append(row['mapping_id'])
+        group['record_ids'].append(row['record_id'])
+        group['review_priority_score'] = max(group['review_priority_score'], row['review_priority_score'])
+        group['review_priority_reasons'] = sorted(set(group['review_priority_reasons'] + row['review_priority_reasons']))
+    review_clusters = list(groups.values())
+    for group in review_clusters:
+        score = group['review_priority_score']
+        group['review_priority'] = 'high' if score >= 60 else 'medium' if score >= 30 else 'low'
+        group['count'] = len(group['mapping_ids'])
+    review_clusters.sort(key=lambda x: (-x['review_priority_score'], -x['count'],
+                                        x['role'], x['source_term'] or ''))
     mappings.sort(key=lambda m: (-m['review_priority_score'], m['mapping_id']))
-    result = {'version': 1, 'resolver_version': resolver.fingerprint,
+    result = {'version': 2, 'resolver_version': resolver.fingerprint,
               'source_version': sha256_json(structure.get('semantic_evidence', [])),
               'mappings': mappings,
+              'review_clusters': review_clusters,
               'counts': {'mapping_count': len(mappings),
+                         'review_cluster_count': len(review_clusters),
+                         'qualified_claim_count': sum(m['mapping_status'] == 'qualified_claim' for m in mappings),
+                         'untyped_mention_count': sum(m['mapping_status'] == 'untyped_mention' for m in mappings),
+                         'broad_typed_count': sum(m['mapping_status'] == 'broad_typed' for m in mappings),
                          'auto_accepted': sum(i.get('status') == 'auto_accepted' for i in validated.get('items', [])),
                          'unresolved': sum(m['mapping_status'] in ('ambiguous','unmatched','incompatible') for m in mappings)}}
     result['invalidated_mapping_ids'] = invalidated_mapping_ids(old_manifest or {}, result) if old_manifest else []

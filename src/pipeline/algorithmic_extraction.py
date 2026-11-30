@@ -13,6 +13,9 @@ from collections import defaultdict
 from .scientific_context import quantities
 from ..ontology_resolver.resolver import normalize
 from .ontology_context import build_ontology_term_inventory
+from .scientific_role_parser import parse_measurement_sentence, interpret_measurement_event, infer_measurement_property
+from .ontology_semantic_index import OntologySemanticIndex
+from .scientific_entity_identity import chemical_formula, extract_product_mentions, source_context
 
 # Do not confuse formulas with English abbreviations or units.
 _FORMULA = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\d*(?:\.\d+)?){2,9}(?![A-Za-z])")
@@ -64,6 +67,23 @@ def _source_quantities(e: dict) -> list[dict]:
     return found
 
 
+
+
+def _formula_mentions(sentence: str) -> list[tuple[str, int, int]]:
+    """Normalize contiguous and inter-element spaced formulas to one identity.
+
+    Only periodic-table-valid multi-element formulae are included. Overlapping
+    spans from different recognizers collapse; citations/products remain
+    context annotations, never assertions about current specimens.
+    """
+    found = {}
+    for rx in (_FORMULA, _SPACED_FORMULA):
+        for m in rx.finditer(sentence):
+            canonical = re.sub(r"\s+", "", m.group())
+            if chemical_formula(canonical):
+                found.setdefault((canonical, m.start(), m.end()), (canonical, m.start(), m.end()))
+    return list(found.values())
+
 def _numeric(raw: str):
     m = _NUMBER.search(raw.replace("−", "-"))
     if not m:
@@ -110,19 +130,35 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         if c.get("evidence_id") in extracted:
             candidates_by_evidence[c["evidence_id"]].append(c)
 
-    p1 = {"materials": [], "samples": [], "process_steps": [], "unresolved_notes": []}
-    p2 = {"measurements": [], "unresolved_notes": []}
+    ontology_index = OntologySemanticIndex(resolver) if resolver is not None else None
+    p1 = {"materials": [], "samples": [], "products": [], "process_steps": [], "unresolved_notes": []}
+    p2 = {"measurements": [], "measurement_events": [], "unresolved_notes": []}
     issues = []
     materials = {}
+    mentioned_formulas = {}
     samples = {}
     sample_forms = defaultdict(set)
+    products_seen = set()
     for e in evidence:
         txt = e.get("sentence", "")
+        for product in extract_product_mentions(txt):
+            name = product['label']
+            key = normalize(name)
+            if key not in products_seen:
+                products_seen.add(key)
+                p1['products'].append({
+                    'id': f"PROD{len(products_seen)}", 'name': name,
+                    'type_term': 'commercial_product', 'entity_role': product['role'],
+                    'model_designation': product['model_designation'],
+                    'evidence': _ev(e), 'ontology_class': 'OTHER',
+                    'candidate_status': 'product_role_source_grounded',
+                    'extraction_method': 'contextual_product_recognition'})
         # Formula recognition only, without assigning a formula to a nearby
         # citation or another paper's material as a verified current specimen.
-        formula_hits = [m.group() for m in _FORMULA.finditer(txt)
-                        if any(ch.isdigit() for ch in m.group()) and len(m.group()) > 3]
-        for formula in dict.fromkeys(formula_hits):
+        mentions = _formula_mentions(txt)
+        formula_hits = list(dict.fromkeys(f for f, _, _ in mentions))
+        mentioned_formulas[e['id']] = formula_hits
+        for formula in formula_hits:
             key = normalize(formula).replace(" ", "")
             if key not in materials:
                 mid = f"M{len(materials)+1}"
@@ -132,11 +168,12 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                     "type_term": "material", "ontology_class": "OTHER",
                     "proposed_class_label": "material", "aliases": [], "evidence": _ev(e),
                     "confidence": 0.65, "extraction_method": "formula_pattern",
-                    "review_status": "not reviewed"})
+                    "review_status": "not reviewed",
+                    "source_context": source_context(txt), "entity_role": "chemical_compound"})
         specimens = list(_SPECIMEN.finditer(txt))
         for specimen in specimens:
-            near = [f for f in formula_hits if txt.find(f) >= specimen.start() - 50
-                    and txt.find(f) <= specimen.end() + 100]
+            near = [f for f, start, end in mentions if start >= specimen.start() - 50
+                    and start <= specimen.end() + 100]
             if len(set(near)) != 1:
                 _contextual_problem(issues, e, "specimen reference lacks a unique local formula", [specimen.group()], "medium")
                 continue
@@ -158,7 +195,8 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                     "material_ids": [material_id] if material_id else [],
                     "is_simulated_only": False, "evidence": _ev(e),
                     "confidence": 0.60, "extraction_method": "specimen_formula_context",
-                    "review_status": "not reviewed"})
+                    "review_status": "not reviewed",
+                    "entity_role": "physical_specimen", "source_context": source_context(txt)})
             if len(sample_forms[material_id]) > 1:
                 _contextual_problem(issues, e, "multiple possible specimen states for the same material", [formula], "high")
     for e in evidence:
@@ -167,7 +205,8 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         if e.get("section_role") == "methods":
             process = _PROCESS.search(txt)
             if process:
-                formula_ids = [m["id"] for m in p1["materials"] if m["formula"] in txt]
+                formula_ids = [m["id"] for m in p1["materials"]
+                               if m["formula"] in mentioned_formulas.get(e['id'], [])]
                 sample_ids = sorted({sid for mid in formula_ids for sid in sample_forms[mid]})
                 if len(sample_ids) > 1:
                     _contextual_problem(issues, e, "process links to multiple sample states", sample_ids, "high")
@@ -207,6 +246,13 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             if term:
                 distinct.setdefault(normalize(term), (term, c))
         properties = list(distinct.values())
+        # First identify the OBSERVED property from scientific event grammar.
+        # Control quantities (applied field, temperature) must not displace an
+        # observable explicitly named by a curve/measurement notation.
+        interpretation = infer_measurement_property(txt, [p for p, _ in properties])
+        if interpretation['property'] and interpretation['confidence'] == 'supported':
+            detected = interpretation['property']
+            properties = [(detected, {'extraction_method': 'observed_event_role'})]
         techniques = [(c["term"], c) for c in candidates_by_evidence[e["id"]]
                       if c.get("group") == "technique"]
         techniques = list({normalize(t): (t, c) for t, c in techniques}.values())
@@ -230,16 +276,42 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         if len(techniques) > 1:
             _contextual_problem(issues, e, "more than one possible technique",
                                 [t for t, _ in techniques], "high")
-        # Do not treat temperature/magnetic-field conditions as measured
-        # property values when the target quantity is resistance, MR, etc.
-        values = [q for q in qs if q.get("quantity_kind") == "scientific_quantity"]
+        # Bottom-up scientific roles: physical dimensions alone do not establish
+        # whether a value is measured, controlled, fitted, or mathematical.
+        # The ontology group was already checked above; semantic roles must now
+        # support the association independently of proximity.
+        event = interpret_measurement_event(txt, qs, candidate_properties=[prop],
+                                            ontology_index=ontology_index)
+        parsed = {
+            'results': event['measured_result'], 'settings':
+              event['experimental_conditions'] + event['mathematical_conditions'] + event['process_parameters'],
+            'fitted_parameters': event['fitted_parameters'],
+            'unresolved': event['unresolved_quantities'],
+            'quantities': event['quantity_roles'],
+        }
+        values = parsed['results']
         if not values:
-            _contextual_problem(issues, e, "property present but all numbers appear to be conditions",
-                                [t for t, _ in properties])
+            # Preserve the measurement event and its exact source even if the
+            # sentence reports conditions/protocols without a numeric result.
+            if parsed['settings'] or parsed['fitted_parameters']:
+                p2['measurement_events'].append({
+                    'id': 'EV' + str(len(p2['measurement_events'])+1),
+                    'property_name_in_text': event.get('measured_property') or prop,
+                    'quantity_roles': parsed['quantities'],
+                    'event_interpretation': event,
+                    'protocols': event.get('protocols', []),
+                    'measurement_result': None, 'evidence': _ev(e),
+                    'evidence_ids': [e['id']],
+                    'sample_ids': [], 'material_ids': [],
+                    'source_context': source_context(txt),
+                    'extraction_method':'scientific_role_event_parser',
+                    'candidate_status':'source_grounded_event_only'})
+            _contextual_problem(issues, e, 'no verified result-role quantity in source sentence',
+                                [q['text']+': '+q['scientific_role']['role'] for q in parsed['quantities']])
             continue
-        if len(values) != 1:
-            _contextual_problem(issues, e, "multiple candidate numeric values for one property",
-                                [q["text"] for q in values], "high")
+        if len(values) != 1 or parsed['unresolved']:
+            _contextual_problem(issues, e, 'ambiguous measurement result quantity role',
+                                [q['text']+': '+q['scientific_role']['role'] for q in parsed['quantities']], 'high')
             continue
         q = values[0]
         own = [a for a in structure.get("source_assertions", [])
@@ -262,7 +334,8 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         cited_ref_labels = sorted({r.get("target_label") for r in structure.get("document_references", [])
                                    if r.get("evidence_id") == e["id"] and r.get("kind") == "bibliography"
                                    and r.get("target_label")})
-        mids = [m["id"] for m in p1["materials"] if m["formula"] in txt]
+        mids = [m["id"] for m in p1["materials"]
+                if m["formula"] in mentioned_formulas.get(e['id'], [])]
         sids = sorted({sid for mid in mids for sid in sample_forms[mid]})
         if len(sids) > 1:
             _contextual_problem(issues, e, "measurement sample ambiguous", sids, "high")
@@ -270,7 +343,7 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             _contextual_problem(issues, e, "measurement lacks an unambiguous specimen link", [prop])
         settings = [{"name": q2.get("quantity_kind", "condition"), "value_text": q2["text"],
                      "symbol": None, "unit": _unit(q2["text"]), "uncertainty_text": None}
-                    for q2 in qs if q2 is not q]
+                    for q2 in parsed['settings']]
         p2["measurements"].append({
             "id": f"ME{len(p2['measurements'])+1}",
             "technique_name_in_text": techniques[0][0] if len(techniques)==1 else "",
@@ -284,7 +357,10 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             "unit": _unit(q["text"]), "uncertainty_text": None,
             "fitted_model_name": None, "fitted_parameter_definition": None,
             "measurement_kind": "reported_value", "parameter_symbol": None,
-            "conditions": settings, "data_origin": origin,
+            "scientific_role": q['scientific_role'],
+            "role_assignments": parsed['quantities'],
+            "conditions": settings, "event_interpretation": event,
+            "data_origin": origin,
             "attributed_reference": ("; ".join(cited_ref_labels) if origin == "cited_from_other_work"
                                      and cited_ref_labels else None),
             "cited_reference_ids": cited_ref_labels if origin == "cited_from_other_work" else [],
@@ -353,7 +429,7 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             "ontology_term_candidates": term_inventory,
             "assertion_context_questions": [q for q in questions if q['issue_kind']=='assertion_context'],
             "context_questions": questions,
-            "ambiguities": issues, "summary": {"materials": len(p1["materials"]),
+            "ambiguities": issues, "summary": {"materials": len(p1["materials"]), "products": len(p1["products"]),
             "samples": len(p1["samples"]), "process_steps": len(p1["process_steps"]),
             "measurements": len(p2["measurements"]), "unresolved": len(issues),
             "ontology_term_candidates": len(term_inventory),

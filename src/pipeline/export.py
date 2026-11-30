@@ -26,6 +26,10 @@ class GraphBuilder:
     def __init__(self, profile: Profile, include_statuses=INCLUDE_STATUSES):
         self.profile = profile
         self.include = set(include_statuses)
+        # Backward compatibility: callers requesting a candidate graph via the
+        # older 'needs_review' filter should also receive grounded candidates.
+        if "needs_review" in self.include:
+            self.include.add("candidate_accepted")
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
         self._add_ontology()
@@ -59,6 +63,218 @@ class GraphBuilder:
             self.edge(nid, "INSTANCE_OF", iri)
         elif label == OTHER:
             self.nodes[nid]["proposed_class"] = proposed
+
+    # -- authoritative v2 fact-store projection -------------------------------
+    def add_fact_store(self, paper_id: str, meta: dict, fact_store: dict):
+        """Export one validated fact store, not parallel legacy extraction passes.
+
+        Graphs are tier-filtered. Canonical contains only approved mapped edges
+        and accepted record nodes. Unknown predicates and source-only claims
+        are represented as candidate statement nodes, never invented OWL edges.
+        """
+        self.node(paper_id, "Paper", title=meta.get("title"), pdf=meta.get("pdf"),
+                  sha256=meta.get("sha256"))
+        # Provisional mapping suggestions are visible only in candidate output,
+        # never transformed into asserted ontology edges.
+        if 'auto_accepted' not in self.include:
+            for proposal in fact_store.get('ontology_mapping_proposals', []):
+                nid = f"{paper_id}::ontology_gap::{proposal['gap_id']}"
+                self.node(nid, 'OntologyMappingProposal', paper_id=paper_id,
+                          gap_id=proposal['gap_id'], source_term=proposal.get('source_term'),
+                          group=proposal.get('group'), target_iri=proposal.get('target_iri'),
+                          proposed_label=proposal.get('proposed_label'),
+                          proposed_definition=proposal.get('proposed_definition'),
+                          status=proposal.get('status'), approved=proposal.get('approved',False))
+                self.edge(nid, 'PROPOSED_IN', paper_id, paper_id=paper_id)
+        included = [s for s in fact_store.get('statements', [])
+                    if s.get('validation', {}).get('graph_status') in self.include and
+                    s.get('publication', {}).get('eligible', True)]
+        references = set()
+        for s in included:
+            for side in ('subject', 'object'):
+                if s.get(side, {}).get('id'):
+                    references.add(s[side]['id'])
+            for link in (s.get('typed_record') or {}).get('required_links', []):
+                if link.get('subject_id'): references.add(link['subject_id'])
+                if link.get('object_id'): references.add(link['object_id'])
+        # Entities are projected directly from the unified fact store.
+        entity_nodes = {}
+        for entity in fact_store.get('entities', []):
+            if entity.get('entity_id') not in references:
+                continue
+            kind = entity.get('kind', 'entity')
+            label = {'material': 'Material', 'sample': 'Sample',
+                     'process_step': 'ProcessStep', 'measurement': 'Measurement',
+                     'fit_result_record':'ModelFittingResultRecord',
+                     'fitted_parameter_record':'FittedParameterDescription',
+                     'scientific_value_record':'ScientificValueRecord',
+                     'measurement_record':'ScientificMeasurementRecord',
+                     'material_mention_record':'MaterialMention',
+                     'condition_record':'ExperimentalConditionRecord',
+                     'model_record':'ScientificModel'}.get(kind, 'ScientificEntity')
+            iri = (entity.get('ontology_alignment') or {}).get('iri')
+            if kind == 'material':
+                # Chemical identity should be shared across publications, not
+                # limited to paper-local M1/M2 IDs.
+                d = entity.get('source_record') or {}
+                nodeid = global_material_id(self.profile, d.get('ontology_class') or 'OTHER',
+                                            entity['label'], d.get('formula'))
+            else:
+                nodeid = f"{paper_id}::{entity['entity_id']}"
+            entity_nodes[entity['entity_id']] = nodeid
+            raw = entity.get('source_record') or {}
+            self.node(nodeid, label, name=entity['label'],
+                      ontology_class_iri=iri, record_id=entity['entity_id'],
+                      source_rdf_iri=entity.get('source_rdf_iri'),
+                      value=raw.get('value'), unit=raw.get('unit'),
+                      uncertainty=raw.get('uncertainty_notation') or raw.get('uncertainty'),
+                      verification_status='source_reported_not_independently_verified')
+            if iri in self.nodes:
+                self.edge(nodeid, 'INSTANCE_OF', iri, paper_id=paper_id)
+            self.edge(nodeid, 'MENTIONED_IN' if kind == 'material' else 'REPORTED_IN',
+                      paper_id, paper_id=paper_id)
+        for st in included:
+            kind = st.get('kind', 'statement')
+            status = st['validation'].get('graph_status', 'needs_review')
+            candidate = status != 'auto_accepted'
+            label = ('SourceAssertionCandidate' if kind in ('source_claim', 'source_assertion')
+                     else 'ScientificStatementCandidate' if candidate else 'ScientificStatement')
+            nodeid = f"{paper_id}::fact::{st['statement_id']}"
+            ev = st.get('evidence', [])
+            self.node(nodeid, label, name=st.get('title'), paper_id=paper_id,
+                      display_id=st.get('display_id'), statement_id=st['statement_id'],
+                      subject_label=st['subject'].get('label'),
+                      predicate_label=st['predicate'].get('label'),
+                      object_label=st['object'].get('label'),
+                      semantic_relation=st['predicate'].get('semantic_relation'),
+                      ontology_predicate_iri=st['predicate'].get('ontology_iri'),
+                      full_source_sentence=st.get('source_sentence'),
+                      source_evidence=ev, qualifiers=st.get('qualifiers'),
+                      resolution_method=st.get('resolution', {}).get('method'),
+                      resolution_history=st.get('resolution', {}).get('history', []),
+                      evidence_status=st['validation'].get('evidence_status'),
+                      assertion_modality=st.get('assertion', {}).get('modality'),
+                      claim_origin=st.get('assertion', {}).get('origin'),
+                      status=status, verified=False,
+                      publication_tier=st.get('publication', {}).get('tier'),
+                      ontology_gap_ids=st.get('ontology_gap_ids', []),
+                      ontology_proposals=st.get('ontology_proposals', []))
+            if 'auto_accepted' not in self.include:
+                for gid in st.get('ontology_gap_ids', []):
+                    target=f'{paper_id}::ontology_gap::{gid}'
+                    if target in self.nodes:
+                        self.edge(nodeid,'HAS_ONTOLOGY_PROPOSAL',target,
+                                  paper_id=paper_id,status=status)
+            self.edge(nodeid, 'CANDIDATE_REPORTED_IN' if candidate else 'REPORTED_IN',
+                      paper_id, paper_id=paper_id, status=status)
+            for side, rel in (('subject','HAS_SUBJECT'), ('object','HAS_OBJECT')):
+                eid = st.get(side, {}).get('id')
+                if eid in entity_nodes:
+                    self.edge(nodeid, rel, entity_nodes[eid], paper_id=paper_id, status=status)
+            # Candidate record links are provenance annotations only. This
+            # NEVER asserts a provisional OWL object property in Neo4j.
+            if candidate:
+                for part in (st.get('typed_record') or {}).get('required_links', []):
+                    target=entity_nodes.get(part.get('object_id'))
+                    if target:
+                        self.edge(nodeid,'HAS_PROVISIONAL_RECORD_PART',target,
+                                  candidate_owl_property=part.get('predicate_iri'),
+                                  candidate_relation=part.get('relation'),paper_id=paper_id,
+                                  status=status, statement_id=st['statement_id'])
+            # Never assert unknown ontology predicates, even if LLM confidence
+            # is high. A mapped domain/range-compatible direct edge is allowed
+            # only after the deterministic validator approved it.
+            pred = st.get('predicate', {}).get('ontology_iri')
+            su, ob = st.get('subject', {}).get('id'), st.get('object', {}).get('id')
+            if not candidate and pred and su in entity_nodes and ob in entity_nodes:
+                self.edge(entity_nodes[su], st['predicate']['semantic_relation'].upper(),
+                          entity_nodes[ob], ontology_property=pred, paper_id=paper_id,
+                          status=status, evidence=json.dumps(ev, ensure_ascii=False),
+                          statement_id=st['statement_id'], verified=False)
+            # Reuse the existing OWL record ontology, including additional
+            # fitting/measurement value and condition links. Never assert a
+            # provisional link or an unregistered/incompatible OWL property.
+            if not candidate:
+                from .ontology_semantic_index import OntologySemanticIndex
+                from types import SimpleNamespace
+                index = OntologySemanticIndex(SimpleNamespace(profile=self.profile))
+                known = {(su, pred, ob)}
+                typed_by_id = {e['entity_id']:e for e in fact_store.get('entities',[])}
+                for link in (st.get('typed_record') or {}).get('required_links', []):
+                    si, oi = link.get('subject_id'), link.get('object_id')
+                    pi = link.get('predicate_iri')
+                    lhs, rhs = typed_by_id.get(si, {}), typed_by_id.get(oi, {})
+                    proof = index.verify_record_relation(link.get('relation',''),
+                        lhs.get('record_class_iri'),rhs.get('record_class_iri'))
+                    if not proof or pi != proof['property_iri']:
+                        continue
+                    if si not in entity_nodes or oi not in entity_nodes or (si,pi,oi) in known:
+                        continue
+                    known.add((si,pi,oi))
+                    self.edge(entity_nodes[si], link['relation'].upper(), entity_nodes[oi],
+                              ontology_property=pi, paper_id=paper_id, status=status,
+                              statement_id=st['statement_id'], verified=False)
+
+        # Project the SAME evidence-first semantic graph, not a second set of
+        # invented ontology assertions. Provisional roles are reified nodes.
+        self._add_semantic_graph(paper_id, fact_store, entity_nodes)
+
+    def _add_semantic_graph(self, paper_id: str, fact_store: dict, known_entities: dict):
+        sg=fact_store.get('semantic_graph') or {}
+        if not sg:return
+        canonical_only='auto_accepted' in self.include and 'candidate_accepted' not in self.include
+        selected=[e for e in sg.get('edges', [])
+                  if (e.get('status')=='canonical') == canonical_only]
+        # A candidate projection includes only non-canonical relationships.
+        # The canonical graph must contain only verified OWL links.
+        if not selected:return
+        refs={key for edge in selected for key in (edge['subject_id'],edge['object_id'])}
+        node_ids={}
+        for item in sg.get('nodes',[]):
+            key=item['id']
+            if key not in refs:continue
+            node_id=known_entities.get(key) or f'{paper_id}::semantic::{key}'
+            node_ids[key]=node_id
+            if node_id in self.nodes:continue
+            role=str(item.get('role') or 'scientific_entity')
+            label=''.join(word.capitalize() for word in role.replace('_',' ').split())
+            self.node(node_id,label or 'ScientificEntity',name=item.get('label'),
+                      paper_id=paper_id,semantic_role=role,
+                      ontology_class_iri=item.get('ontology_class_iri'),
+                      source_rdf_iri=item.get('source_rdf_iri'),
+                      evidence_ids=item.get('evidence_ids',[]),
+                      attributes=item.get('attributes'),
+                      verification_status='source_reported_not_independently_verified')
+            ontology_iri=item.get('ontology_class_iri')
+            if ontology_iri in self.nodes:
+                self.edge(node_id,'INSTANCE_OF',ontology_iri,paper_id=paper_id)
+        for edge in selected:
+            subj,obj=node_ids.get(edge['subject_id']),node_ids.get(edge['object_id'])
+            if not subj or not obj:continue
+            role=edge['predicate_role']
+            iri=edge.get('ontology_iri')
+            if canonical_only:
+                if not iri:continue
+                typ=role.upper()
+                # Do not duplicate a record-level edge already emitted from a
+                # verified scientific statement in this same export run.
+                if any(x.get('source')==subj and x.get('target')==obj and
+                       x.get('type')==typ and x.get('ontology_property')==iri for x in self.edges):
+                    continue
+                self.edge(subj,typ,obj,ontology_property=iri,paper_id=paper_id,
+                          status='auto_accepted',source_evidence=edge.get('evidence_ids',[]),
+                          semantic_graph_edge_id=edge['id'],verified=False)
+            else:
+                fact_id=f'{paper_id}::semantic_edge::{edge["id"]}'
+                self.node(fact_id,'ScientificRelationCandidate',paper_id=paper_id,
+                          semantic_role=role,original_source_evidence=edge.get('evidence_ids',[]),
+                          ontology_candidate_iri=iri,reason=edge.get('parsing_proof'),
+                          ontology_proof=edge.get('ontology_proof'),
+                          extraction_origin=edge.get('source_origin'),
+                          status=edge.get('status','candidate'))
+                self.edge(fact_id,'HAS_SUBJECT',subj,paper_id=paper_id)
+                self.edge(fact_id,'HAS_OBJECT',obj,paper_id=paper_id)
+                self.edge(fact_id,'CANDIDATE_REPORTED_IN',paper_id,paper_id=paper_id)
 
     # -- one paper --------------------------------------------------------------
     def add_paper(self, paper_id: str, meta: dict, resolved: dict):
@@ -153,17 +369,23 @@ class GraphBuilder:
                           trend=d.get("trend"), causal_status=d.get("causal_status"), **base(it))
                 local[d["id"]] = nid
                 self.edge(nid, "REPORTED_IN", paper_id)
-            elif it["kind"] == "context_relation_candidate":
-                # Unresolved contextual statements live only in the candidate
-                # graph; they are not fabricated ontology predicate assertions.
+            elif it["kind"] in ("context_relation_candidate", "qualified_claim"):
+                # This claim node is always in the candidate-only output. Never
+                # assert a fabricated OWL object property from free-text prose.
                 nid = f"{paper_id}::{d['id']}"
-                self.node(nid, "UnresolvedRelation", subject_text=d.get('subject_text'),
+                semantic = d.get('semantic_relation', 'unclassified_relation')
+                label = "ScientificClaim" if semantic != 'unclassified_relation' else "UnresolvedRelation"
+                self.node(nid, label, subject_text=d.get('subject_text'),
                           object_text=d.get('object_text'), relation_phrase=d.get('relation_phrase'),
-                          review_reason='unresolved_ontology_predicate_or_endpoints',
+                          semantic_relation=semantic, assertion_type=d.get('assertion_type'),
+                          claim_polarity=d.get('polarity'), claim_origin=d.get('origin'),
+                          source_record_type=d.get('source_record_type'),
+                          ontology_predicate_iri=None, graph_tier='candidate',
+                          review_reason=d.get('reason') or 'OWL predicate or endpoints unresolved',
                           **base(it))
                 local[d['id']] = nid
                 self.edge(nid, "CANDIDATE_REPORTED_IN", paper_id,
-                          paper_id=paper_id, status='needs_review', evidence=_ev(it))
+                          paper_id=paper_id, status=it['status'], evidence=_ev(it))
             elif it["kind"] == "entity":
                 nid = f"{paper_id}::{d['id']}"
                 self.node(nid, "Entity", name=d["name"], aliases=d.get("aliases"),
@@ -177,6 +399,31 @@ class GraphBuilder:
                 self._class_edge(nid, g, d["ontology_class"], d.get("proposed_class_label"))
                 local[d["id"]] = nid
                 self.edge(nid, "REPORTED_IN", paper_id)
+
+        # Provisional source assertions from the unified fact store are
+        # exported as claim *nodes* only in the candidate graph. This is an
+        # administrative citation edge, never a fabricated OWL predicate.
+        for fact in resolved.get('fact_store', {}).get('facts', []):
+            if fact.get('fact_type') != 'source_assertion':
+                continue
+            validation = fact.get('validation', {})
+            if validation.get('graph_status') not in self.include:
+                continue
+            ev = fact.get('provenance', {}).get('evidence', [])
+            if not ev or not all(a.get('literal_match') for a in ev):
+                continue
+            nid = fact['fact_id']
+            data = fact.get('data', {})
+            self.node(nid, 'SourceAssertionCandidate', paper_id=paper_id,
+                      source_record_id=fact.get('source_record_id'),
+                      claim_text=fact.get('object'),
+                      claim_kind=data.get('claim_kind'),
+                      claim_origin=data.get('claim_origin'),
+                      epistemic_status=data.get('epistemic_status'),
+                      status=validation['graph_status'], graph_tier='candidate',
+                      evidence=json.dumps(ev, ensure_ascii=False), verified=False)
+            self.edge(nid, 'CANDIDATE_REPORTED_IN', paper_id, paper_id=paper_id,
+                      status=validation['graph_status'], verified=False)
 
         # parameters (need their parent step to exist)
         for it in items:
@@ -215,6 +462,11 @@ class GraphBuilder:
                     for x in d.get(field, []):
                         if x in local:
                             self.edge(local[x], edge_type, me, **prov)
+            elif k in ("context_relation_candidate", "qualified_claim"):
+                for field, edge_type in (("subject_id", "CLAIM_SUBJECT_CANDIDATE"),
+                                         ("object_id", "CLAIM_OBJECT_CANDIDATE")):
+                    if d.get(field) in local:
+                        self.edge(me, edge_type, local[d[field]], **prov)
             elif k == "comparison":
                 for field, edge_type in (("subject_id", "COMPARISON_SUBJECT"),
                                          ("comparator_id", "COMPARISON_COMPARATOR")):
@@ -354,7 +606,7 @@ def write_review_queue(resolved_by_paper: dict, path: Path):
     rows = []
     for pid, res in resolved_by_paper.items():
         for it in res["items"]:
-            if it["status"] == "auto_accepted":
+            if it["status"] in ("auto_accepted", "candidate_accepted"):
                 continue
             d = it["data"]
             ev = it["evidence_anchors"][0] if it["evidence_anchors"] else {}
@@ -370,6 +622,10 @@ def write_review_queue(resolved_by_paper: dict, path: Path):
                 "paper_id": pid, "kind": it["kind"], "id": it["id"], "status": it["status"],
                 "summary": summary,
                 "issues": "; ".join(it["issues"] + it["notes"]), "confidence": d.get("confidence"),
+                "evidence_status": it.get("evidence_status"),
+                "alignment_status": it.get("alignment_status"),
+                "assertion_status": it.get("assertion_status"),
+                "graph_tier": it.get("graph_tier"),
                 "page": ev.get("page"), "quote": ev.get("quote"), "anchor": ev.get("anchor"),
                 "reviewer_decision": "", "reviewer_comment": "",
             })
@@ -378,6 +634,8 @@ def write_review_queue(resolved_by_paper: dict, path: Path):
                 "paper_id": pid, "kind": "rejected_candidate", "id": "", "status": "rejected",
                 "summary": f"{rejected.get('subject_id')} {rejected.get('predicate')} {rejected.get('object_id')}",
                 "issues": rejected.get("reason", ""), "confidence": None,
+                "evidence_status": None, "alignment_status": None,
+                "assertion_status": None, "graph_tier": "excluded",
                 "page": None, "quote": None, "anchor": None,
                 "reviewer_decision": "", "reviewer_comment": "",
             })

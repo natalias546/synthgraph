@@ -45,9 +45,13 @@ def write_source_rdf(structure:dict,path:Path,paper_id:str)->int:
                     ('uncertainty_notation','uncertaintyNotation'),('parameter_symbol','fitParameterSymbol'),
                     ('fitted_model_name','fitModelName'),('parameter_definition','fitParameterDefinition'),('unit','quantityUnit')]:
             literal(node,p,f.get(k))
-        model_instance=iri('model','HikamiLarkinNagaokaModel')
-        g.add((model_instance,RDF.type,E.HikamiLarkinNagaokaModel))
-        g.add((node,E.usesFittingModel,model_instance))
+        # A generic fitting record is not necessarily an HLN result. Only
+        # assert a specific model link when the source explicitly names it.
+        model_name = str(f.get('fitted_model_name') or '')
+        if __import__('re').search(r'(?:Hikami[ -]?Larkin[ -]?Nagaoka|\bHLN\b)', model_name, __import__('re').I):
+            model_instance=iri('model','HikamiLarkinNagaokaModel')
+            g.add((model_instance,RDF.type,E.HikamiLarkinNagaokaModel))
+            g.add((node,E.usesFittingModel,model_instance))
         par=iri('fitparameter',f['id']);g.add((par,RDF.type,E.FittedParameterDescription))
         if 'α' in (f.get('parameter_symbol') or ''):
             g.add((par,RDF.type,E.HLNPrefactorDescription))

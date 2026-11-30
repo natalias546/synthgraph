@@ -113,7 +113,10 @@ def build_documents(structure: dict, title: str, skip_roles, max_chars: int) -> 
         text = head + "\n\n".join(b for _, _, blocks in ch for b in blocks)
         ids = [p["id"] for _, ps, _ in ch for p in ps]
         out.append({"chunk": i, "text": text, "paragraph_ids": ids, "chars": len(text)})
-    return out
+    # Do not allow an unusually long section or a single huge paragraph to
+    # bypass the text size budget. Split on source citation boundaries first.
+    from .pipeline.chunking import split_document_to_limit
+    return [piece for d in out for piece in split_document_to_limit(d, max_chars)]
 
 
 # ---------------------------------------------------------------------------
@@ -294,22 +297,47 @@ REGISTRY (from passes 1-3):
 
 
 def _ask_chunks(llm, label, system, docs, task, schema, paper_id):
-    """Run a pass on each document chunk; on max_tokens, retry with the chunk split in two."""
+    """Extract citation-safe chunks, recursively splitting on output truncation.
+
+    Text is proactively capped before calls, and each max_tokens failure saves a
+    partial in ClaudeExtractor. Retries are bounded per packet to avoid an
+    uncontrolled sequence of paid calls. An offline replay uses the same labels
+    and exact request hashes, without contacting the provider.
+    """
+    from .pipeline.chunking import bisect_document, split_document_to_limit
+    max_chars = getattr(llm, "max_chars_per_call", 15_000)
+    auto_split = getattr(llm, "auto_split_on_max_tokens", True)
+    max_attempts = getattr(llm, "max_split_attempts", 8)
     results = []
-    for d in docs:
+
+    def ask_one(d: dict, budget: dict, depth: int = 0):
+        if budget["used"] >= max_attempts:
+            raise IncompleteOutput(
+                f"{label}_c{d['chunk']}: stopped after {max_attempts} request "
+                "attempts for this source packet; partials are archived. "
+                "Reduce max_chars_per_call or raise the attempt budget explicitly.")
+        budget["used"] += 1
         try:
-            results.append((d, llm.ask(f"{label}_c{d['chunk']}", system=system, document=d["text"], task=task,
-                                       schema=schema, paper_id=paper_id)))
-        except IncompleteOutput:
-            paras = d["text"].split("\n\n[")
-            if len(paras) < 4:
+            answer = llm.ask(
+                f"{label}_c{d['chunk']}", system=system, document=d["text"],
+                task=task, schema=schema, paper_id=paper_id)
+            results.append((d, answer))
+        except IncompleteOutput as exc:
+            if not auto_split or depth >= 7:
                 raise
-            mid = len(paras) // 2
-            halves = ["\n\n[".join(paras[:mid]), "[" + "\n\n[".join(paras[mid:])]
-            for j, h in enumerate(halves):
-                sub = {"chunk": f"{d['chunk']}{'ab'[j]}", "text": h}
-                results.append((sub, llm.ask(f"{label}_c{sub['chunk']}", system=system, document=h, task=task,
-                                             schema=schema, paper_id=paper_id)))
+            halves = bisect_document(d, min_body_chars=128)
+            if halves is None:
+                raise IncompleteOutput(
+                    f"{exc}; input packet is too small to split further safely") from exc
+            print(f"  Output capped for {label}_c{d['chunk']}; retrying as smaller source packets", flush=True)
+            for half in halves:
+                ask_one(half, budget, depth + 1)
+
+    for d in docs:
+        # Keep per-existing-chunk stable identities if it already fits; new
+        # splits are deterministic a/b-suffixed hierarchical chunk IDs.
+        for packet in split_document_to_limit(d, max_chars):
+            ask_one(packet, {"used": 0})
     return results
 
 
@@ -446,8 +474,13 @@ def main():
     ap.add_argument("--mp-link", action="store_true",
                     help="after resolve, link materials to Materials Project entries (needs MP_API_KEY; free)")
     ap.add_argument("--mp-db-version", default=None, help="pin a Materials Project database release")
-    ap.add_argument("--extraction-mode", choices=["four_pass", "algorithmic"], default="four_pass",
-                    help="four_pass baseline (four text LLM calls), or algorithmic Pass 1/2 + two contextual calls")
+    ap.add_argument("--extraction-mode", choices=["four_pass", "algorithmic"], default="algorithmic",
+                    help="algorithmic-first extraction (default) or legacy four_pass baseline")
+    ap.add_argument("--context-call-mode", choices=["ambiguities_only", "broad"],
+                    default="ambiguities_only",
+                    help="target only unresolved source questions (default), or legacy broad Pass 3")
+    ap.add_argument("--max-ambiguity-questions-per-call", type=int, default=12,
+                    help="limit the number of unresolved questions in one Claude request")
     ap.add_argument("--max-cost", type=float, default=None,
                     help="stop before any Claude call if the high cost estimate (USD) is above this")
     ap.add_argument("--no-live", action="store_true", help="only replay cached Claude responses")
@@ -460,15 +493,20 @@ def main():
     ap.add_argument("--debug-pages", action="store_true",
                     help="draw detected text/tables/figures/headings on page images (data/extractions/<paper>/debug/)")
     ap.add_argument("--no-export", action="store_true", help="skip writing data/graph/")
-    ap.add_argument("--pre-llm-review", action="store_true",
-                    help="send Claude only sentences/crops approved in <paper>/pre_llm_review.json (default: full paper)")
+    ap.add_argument("--pre-llm-review", dest="pre_llm_review", action="store_true", default=True,
+                    help="respect source selection and crop approvals (default)")
+    ap.add_argument("--no-pre-llm-review", dest="pre_llm_review", action="store_false",
+                    help="include all eligible source text (targeted LLM still asks only ambiguity questions)")
     args = ap.parse_args()
 
+    if args.mp_link or args.mp_db_version:
+        ap.error("Materials Project linking is not implemented in this launcher")
     kw = {"allow_live_calls": not args.no_live, "parser": args.parser, "table_vision": args.table_vision,
           "figure_vision": args.figure_vision, "docling": {"do_ocr": True} if args.ocr else {},
           "max_cost_usd": args.max_cost, "pre_llm_review": args.pre_llm_review,
-          "extraction_mode": args.extraction_mode, "mp_link": args.mp_link,
-          "mp_db_version": args.mp_db_version}
+          "extraction_mode": args.extraction_mode,
+          "context_call_mode": args.context_call_mode,
+          "max_ambiguity_questions_per_call": args.max_ambiguity_questions_per_call}
     if args.model:
         kw["model"] = args.model
     cfg = Config(project_root=root, **kw)

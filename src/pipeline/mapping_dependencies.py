@@ -25,6 +25,12 @@ def record_by_id(resolved: dict, record_id: str):
             return resolved.get('pass3', {}).get('context_links', [])[index]
         except (ValueError, IndexError, TypeError):
             return None
+    for obj in resolved.get('pass3', {}).get('claims', []):
+        if obj.get('id') == record_id:
+            return obj
+    for obj in resolved.get('pass3', {}).get('non_application_claims', []):
+        if obj.get('id') == record_id:
+            return obj
     for obj in resolved.get('pass3', {}).get('relations', []):
         if obj.get('id') == record_id:
             return obj
