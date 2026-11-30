@@ -34,7 +34,8 @@
     "process_attribute": {
       "description": "Kinds of process parameters (temperature, pressure, duration, gas flow, power, atmosphere...).",
       "roots": [
-        "process attribute"
+        "process attribute",
+        "https://w3id.org/pmd/co/PMD_0020103"
       ]
     },
     "technique": {
@@ -51,7 +52,11 @@
         "material property",
         "quality",
         "https://w3id.org/matsci/ontology/evidence/ElectricalTransportDerivedQuantity",
-        "https://w3id.org/matsci/ontology/evidence/Magnetoconductivity"
+        "https://w3id.org/matsci/ontology/evidence/Magnetoconductivity",
+        "https://w3id.org/matsci/ontology/LatticeParameter",
+        "https://w3id.org/pmd/co/PMD_0080120",
+        "https://w3id.org/pmd/co/PMD_0020353",
+        "https://w3id.org/pmd/co/PMD_0020132"
       ],
       "exclude": [
         "function",
@@ -273,6 +278,24 @@
         "https://w3id.org/matsci/ontology/extraction/intended_for"
       ],
       "mapping_note": "Intended application claim, not an asserted realized function."
+    },
+    {
+      "name": "exhibits",
+      "pass": "relations",
+      "definition": "The paper states this sample or material shows this phenomenon, structure or phase (e.g. a Ni3In2S2 crystal exhibits weak antilocalization; a film shows topological surface states). Use only when the paper attributes it to this specific sample or material.",
+      "subject_groups": [
+        "sample",
+        "material"
+      ],
+      "object_groups": [
+        "phenomenon",
+        "structure",
+        "phase"
+      ],
+      "ontology_property": [
+        "http://purl.obolibrary.org/obo/RO_0000053"
+      ],
+      "mapping_note": "RO 'has characteristic'. Links a bearer to an observed characteristic; not a causal claim."
     },
     {
       "name": "influences",

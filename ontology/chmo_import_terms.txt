@@ -1,0 +1,35 @@
+# CHMO terms to import (one ID per line; text after # is a note).
+# Chosen because they appear in the extracted subset papers and the v11 ontology lacks them.
+# Rerun scripts/import_chmo_terms.py after editing.
+
+# synthesis
+CHMO:0002652   # chemical vapour transport
+CHMO:0001341   # molecular beam epitaxy
+CHMO:0001363   # pulsed laser deposition
+CHMO:0001377   # hydrothermal synthesis
+CHMO:0001458   # solvothermal synthesis
+
+# diffraction
+CHMO:0000158   # powder X-ray diffraction
+CHMO:0000758   # synchrotron X-ray powder diffraction
+CHMO:0000142   # electron diffraction
+
+# microscopy
+CHMO:0000113   # atomic force microscopy
+CHMO:0000132   # scanning tunnelling microscopy
+CHMO:0000730   # high-angular annular dark-field scanning transmission electron microscopy
+
+# spectroscopy
+CHMO:0000591   # nuclear magnetic resonance spectroscopy
+CHMO:0000656   # Raman spectroscopy
+CHMO:0000404   # X-ray photoelectron spectroscopy
+CHMO:0000388   # angle-resolved photoelectron spectroscopy
+CHMO:0000323   # circular dichroism spectroscopy
+CHMO:0000309   # energy-dispersive X-ray emission spectroscopy
+CHMO:0000292   # ultraviolet-visible spectrophotometry
+
+# thermal, electrochemical, magnetic
+CHMO:0000690   # thermogravimetry
+CHMO:0000028   # linear-sweep voltammetry
+CHMO:0000005   # chrono-amperometry
+CHMO:0000926   # superconducting quantum interference device magnetometry

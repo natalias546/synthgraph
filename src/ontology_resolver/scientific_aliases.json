@@ -63,6 +63,1934 @@
       "target_iri": "https://w3id.org/matsci/ontology/evidence/RietveldRefinementMethod",
       "approved": true,
       "review_note": "Explicit full scientific phrase; NOT abbreviation alone"
+    },
+    {
+      "group": "process",
+      "alias": "electroanalytical method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000003",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electroanalytical method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000003",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electrochemical assay",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000003",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electrochemical assay",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000003",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electrochemical method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000003",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electrochemical method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000003",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "amperometric method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000004",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "amperometric method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000004",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "chronoamperometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000005",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "chronoamperometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000005",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "voltammetric method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000024",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "voltammetric method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000024",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "chrono amperometry with linear potenial sweep",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "chrono amperometry with linear potenial sweep",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "chronoamperometry with linear sweep",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "chronoamperometry with linear sweep",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electrode voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electrode voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "linear sweep voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "linear sweep voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "linear-scan voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "linear-scan voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "stationary electrode voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "stationary electrode voltammetry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000028",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning-probe microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000112",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "atomic force imaging",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000113",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "atomic-force microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000113",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning force microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000113",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning tunneling electron microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000132",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning tunnelling electron microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000132",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning-tunneling electron microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000132",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning-tunnelling microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000132",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "crystallography",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000141",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "crystallography",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000141",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "diffraction analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000141",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "diffraction analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000141",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron crystallography",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron crystallography",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron diffraction analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron diffraction analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron diffractometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron diffractometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray powder diffraction",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000158",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000228",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000228",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "molecular absorption spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000291",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "molecular absorption spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000291",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "molecular electronic absorption spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000291",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "molecular electronic absorption spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000291",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "absorption spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "absorption spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electronic absorption spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electronic absorption spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultra-violet-visible absorption spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultra-violet-visible absorption spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultra-violet-visible spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultra-violet-visible spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultra-violet-visible spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultra-violet-visible spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultraviolet-visible",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultraviolet-visible",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultraviolet-visible spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultraviolet-visible spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultraviolet-visible spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultraviolet-visible spectrophotometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ultraviolet-visible spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "ultraviolet-visible spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000292",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray emission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000307",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray emission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000307",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray fluorescence spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000307",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray fluorescence spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000307",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray fluorescence spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000307",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray fluorescence spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000307",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray energy dispersive spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray energy dispersive spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray energy-dispersive spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray energy-dispersive spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray (EDX) analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray (EDX) analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray fluorescence spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray fluorescence spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray fluorescence spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray fluorescence spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive X-ray spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive X-ray spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy dispersive spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy dispersive spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy distribution curve spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy distribution curve spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy distribution spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy distribution spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy-dispersive X-ray emission analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy-dispersive X-ray emission analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy-dispersive spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy-dispersive spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "circular dichrosim spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000323",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "circular dichrosim spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000323",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "direct transmittance circular dichroism",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000323",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "direct transmittance circular dichroism",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000323",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photo emission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photo emission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photo emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photo emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photoelectron emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photoelectron emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photoelectron spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photoelectron spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photoemission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photoemission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photoemission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photoemission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000387",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "angle-resolved photoelectron spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000388",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "angle-resolved photoelectron spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000388",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "angle-resolved photoemission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000388",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "angle-resolved photoemission spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000388",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "angle-resolved photoemission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000388",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "angle-resolved photoemission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000388",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray photoelectron emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray photoelectron emission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray photoelectron scattering (XPS) spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray photoelectron scattering (XPS) spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray photoelectron scattering spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray photoelectron scattering spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray photoelectron spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray photoelectron spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "X-ray photoemission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "X-ray photoemission spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron spectrometry for chemical analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron spectrometry for chemical analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron spectrometry for chemical applications",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron spectrometry for chemical applications",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron spectroscopy for chemical analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron spectroscopy for chemical analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "electron spectroscopy for chemical applications",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electron spectroscopy for chemical applications",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "photoelectron spectroscopy of the inner shell",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "photoelectron spectroscopy of the inner shell",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000404",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "nuclear magnetic resonance (NMR) spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000591",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "nuclear magnetic resonance (NMR) spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000591",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "nuclear magnetic resonance spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000591",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "nuclear magnetic resonance spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000591",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Raman scattering spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000656",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "Raman scattering spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000656",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Raman scattering spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000656",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "Raman scattering spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000656",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Raman spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000656",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "Raman spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000656",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "thermal gravimetric analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "thermal gravimetric analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "thermo-gravimetric analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "thermo-gravimetric analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "thermogravimetric (TG) analyses",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "thermogravimetric (TG) analyses",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "thermogravimetric (TG) analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "thermogravimetric (TG) analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "thermogravimetric (TGA) analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "thermogravimetric (TGA) analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "thermogravimetric analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "thermogravimetric analysis",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000690",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "high angle annular dark field scanning transmission electron microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000730",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "high angular annular dark-field scanning transmission electron microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000730",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "high-angle annular dark-field scanning transmission electron microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000730",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "dichroism spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000775",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "dichroism spectrometry",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000775",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "magnetic susceptibility measurements",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000924",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "magnetic susceptibility measurements",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000924",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "deposition",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001310",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "molecular-beam epitaxy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001341",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "physical vapor deposition",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001356",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "laser ablation growth",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001363",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "pulsed laser ablation deposition",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001363",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "pulsed-laser ablation deposition",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001363",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "pulsed-laser deposition",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001363",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "hydrothermal method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001377",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "hydrothermal process",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001377",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "hydrothermal reaction",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001377",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "solvothermal method",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001458",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "solvothermal process",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001458",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "solvothermal reaction",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001458",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "solvothermal treatment",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0001458",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "chemical vapor transport",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0002652",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "CHMO exact synonym; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "flux method",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "flux crystal growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "self-flux growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "self-flux method",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Sn-flux growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Bi-flux growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Pb-flux growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "Al-flux growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "molten flux growth",
+      "target_iri": "https://w3id.org/matsci/ontology/FluxGrowth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "air quenching",
+      "target_iri": "https://w3id.org/matsci/ontology/Quenching",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "water quenching",
+      "target_iri": "https://w3id.org/matsci/ontology/Quenching",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "ice-water quenching",
+      "target_iri": "https://w3id.org/matsci/ontology/Quenching",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "first-principles calculation",
+      "target_iri": "https://w3id.org/matsci/ontology/DensityFunctionalTheoryCalculation",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "magnetization measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/MagneticSusceptibilityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "magnetization measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/MagneticSusceptibilityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "four-probe resistivity measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/ElectricalResistivityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "four-probe resistance measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/ElectricalResistivityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "resistivity measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/ElectricalResistivityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "electrical transport measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/ElectricalResistivityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "four-probe measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/ElectricalResistivityMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "magnetoresistance measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/MagnetotransportMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "magnetoconductivity measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/MagnetotransportMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "magneto-transport measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/MagnetotransportMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "Hall measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/HallEffectMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "Hall resistivity measurement",
+      "target_iri": "https://w3id.org/matsci/ontology/HallEffectMeasurement",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "iodine-assisted chemical vapour transport",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0002652",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "iodine-assisted chemical vapor transport",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0002652",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "synchrotron powder X-ray diffraction",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000758",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "microcrystal electron diffraction",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "microcrystal electron diffraction",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000142",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "scanning tunneling microscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000132",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "process",
+      "alias": "energy-dispersive X-ray spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "energy-dispersive X-ray spectroscopy",
+      "target_iri": "http://purl.obolibrary.org/obo/CHMO_0000309",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "technique",
+      "alias": "Rietveld refinement of X-ray diffraction",
+      "target_iri": "https://w3id.org/matsci/ontology/evidence/RietveldRefinementMethod",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "superconducting transition temperature",
+      "target_iri": "https://w3id.org/matsci/feder-derived/materials/SuperconductingCriticalTemperature",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "superconducting transition",
+      "target_iri": "https://w3id.org/matsci/feder-derived/materials/SuperconductingCriticalTemperature",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "dephasing length",
+      "target_iri": "https://w3id.org/matsci/ontology/PhaseCoherenceLength",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "phase-coherence length",
+      "target_iri": "https://w3id.org/matsci/ontology/PhaseCoherenceLength",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "Hikami-Larkin-Nagaoka prefactor",
+      "target_iri": "https://w3id.org/matsci/ontology/HLNPrefactor",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "electrochemical overpotential",
+      "target_iri": "https://w3id.org/matsci/ontology/Overpotential",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "core-level binding energy",
+      "target_iri": "https://w3id.org/matsci/ontology/BindingEnergy",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "electron binding energy",
+      "target_iri": "https://w3id.org/matsci/ontology/BindingEnergy",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "Raman peak position",
+      "target_iri": "https://w3id.org/matsci/ontology/RamanShift",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "Raman mode frequency",
+      "target_iri": "https://w3id.org/matsci/ontology/RamanShift",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "interplanar spacing",
+      "target_iri": "http://qudt.org/vocab/quantitykind/LatticePlaneSpacing",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "d-spacing",
+      "target_iri": "http://qudt.org/vocab/quantitykind/LatticePlaneSpacing",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "lattice spacing",
+      "target_iri": "http://qudt.org/vocab/quantitykind/LatticePlaneSpacing",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "superconducting coherence length",
+      "target_iri": "http://qudt.org/vocab/quantitykind/CoherenceLength",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "upper critical field",
+      "target_iri": "http://qudt.org/vocab/quantitykind/UpperCriticalMagneticFluxDensity",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "upper critical magnetic field",
+      "target_iri": "http://qudt.org/vocab/quantitykind/UpperCriticalMagneticFluxDensity",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "electron mean free path",
+      "target_iri": "http://qudt.org/vocab/quantitykind/MeanFreePath",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "Néel temperature",
+      "target_iri": "http://qudt.org/vocab/quantitykind/NeelTemperature",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "penetration depth",
+      "target_iri": "http://qudt.org/vocab/quantitykind/LondonPenetrationDepth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
+    },
+    {
+      "group": "property",
+      "alias": "magnetic penetration depth",
+      "target_iri": "http://qudt.org/vocab/quantitykind/LondonPenetrationDepth",
+      "approved": true,
+      "requires_extension": "chmo-import + synthesis-technique-extension",
+      "review_note": "wording seen in extracted papers; full phrase, not an abbreviation (added by approve_import_aliases.py)"
     }
   ],
   "unresolved_concepts": [

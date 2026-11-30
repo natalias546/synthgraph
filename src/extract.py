@@ -446,8 +446,6 @@ def main():
     ap.add_argument("--mp-link", action="store_true",
                     help="after resolve, link materials to Materials Project entries (needs MP_API_KEY; free)")
     ap.add_argument("--mp-db-version", default=None, help="pin a Materials Project database release")
-    ap.add_argument("--extraction-mode", choices=["four_pass", "algorithmic"], default="four_pass",
-                    help="four_pass baseline (four text LLM calls), or algorithmic Pass 1/2 + two contextual calls")
     ap.add_argument("--max-cost", type=float, default=None,
                     help="stop before any Claude call if the high cost estimate (USD) is above this")
     ap.add_argument("--no-live", action="store_true", help="only replay cached Claude responses")
@@ -460,15 +458,12 @@ def main():
     ap.add_argument("--debug-pages", action="store_true",
                     help="draw detected text/tables/figures/headings on page images (data/extractions/<paper>/debug/)")
     ap.add_argument("--no-export", action="store_true", help="skip writing data/graph/")
-    ap.add_argument("--pre-llm-review", action="store_true",
-                    help="send Claude only sentences/crops approved in <paper>/pre_llm_review.json (default: full paper)")
     args = ap.parse_args()
 
     kw = {"allow_live_calls": not args.no_live, "parser": args.parser, "table_vision": args.table_vision,
           "figure_vision": args.figure_vision, "docling": {"do_ocr": True} if args.ocr else {},
-          "max_cost_usd": args.max_cost, "pre_llm_review": args.pre_llm_review,
-          "extraction_mode": args.extraction_mode, "mp_link": args.mp_link,
-          "mp_db_version": args.mp_db_version}
+          "max_cost_usd": args.max_cost,
+          "mp_link": args.mp_link, "mp_db_version": args.mp_db_version}
     if args.model:
         kw["model"] = args.model
     cfg = Config(project_root=root, **kw)

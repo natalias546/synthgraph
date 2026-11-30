@@ -10,14 +10,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.pipeline.evidence_context import enrich_structure
 from src.pipeline.source_objects import _visual_assessment
-from src.pipeline.pre_llm_review import (
-    make_candidates, new_review, reviewed_selection, approved_documents,
-    review_issues, preflight_tables, figure_inspector)
+from src import extract as X
 from src.pipeline.source_rdf import write_source_rdf
 
 
 def main():
-    from types import SimpleNamespace
     st = {'title': 'Test', 'sections': [{'id':'S','heading':'Results','role':'results'}],
           'paragraphs':[], 'figures':[], 'tables':[]}
     examples = [
@@ -60,31 +57,12 @@ def main():
     # No hidden PR labels or evidence IDs are renumbered after filtering.
     assert 'P9:s1' in {e['id'] for e in st['semantic_evidence']}
 
-    class Resolver:
-        lookup={};aliases={}; entries={'property':[]};fingerprint='dummy'
-        by_iri={}
-        def resolve(self,term,group,context=''):
-            return {'status':'unmatched','matched_iri':None,'candidates':[], 'reason':'offline fixture'}
-        def _hits(self, group, term):return []
-    resolver=Resolver()
-    candidates=make_candidates(st,resolver)
-    assert not {c['paragraph_id'] for c in candidates['candidates']}.intersection(excluded)
-    assert not {b['paragraph_id'] for b in candidates['evidence_blocks']}.intersection(excluded)
-    review=new_review(st,candidates)
-    assert not {key.partition(':')[0] for key in review['evidence']}.intersection(excluded)
-    assert not review_issues(st,candidates)['issue_ids'] or all(
-        eid.partition(':')[0] not in excluded for eid in review_issues(st,candidates)['issue_ids'])
-    selection=reviewed_selection(st,candidates,review,resolver)
-    assert not {e['paragraph_id'] for e in selection['extract']}.intersection(excluded)
-    assert not {e['paragraph_id'] for e in selection['context_only']}.intersection(excluded)
-    assert not set(selection['approved_visuals']).intersection(excluded)
-    packets=approved_documents(st,selection)
-    combined='\n'.join(p['text'] for p in packets)
+    # The text Claude reads never contains decorative-figure text.
+    docs=X.build_documents(st,st.get('title',''),('references','acknowledgements','author_info','front_matter_meta'),120000)
+    combined='\n'.join(d['text'] for d in docs)
     assert 'DECORATIVE 5 K' not in combined
     assert 'PAGE ORNAMENT' not in combined
     assert 'FERMI LEVEL' not in combined
-    views=preflight_tables(st,candidates,review)
-    assert not set(views['evidence']['block_id']).intersection({'EB_'+pid for pid in excluded})
     assert st['visual_filter_summary']['excluded_with_attached_caption'] == 2
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -94,16 +72,6 @@ def main():
         # Re-enriching is idempotent: the audit isn't duplicated.
         again=enrich_structure(st)
         assert len(again['excluded_decorative_pictures']) == 7
-        try:
-            import ipywidgets
-        except ImportError:
-            pass
-        else:
-            widget=figure_inspector(st,root)
-            show_all=widget.children[1];choice=widget.children[2]
-            assert not any('excluded decorative' in lbl for lbl,_ in choice.options)
-            show_all.value=True
-            assert sum('excluded decorative' in lbl for lbl,_ in choice.options)==7
-    print('PASS: decorative figures excluded before evidence/candidates/review/RDF/LLM; retained in optional audit')
+    print('PASS: decorative figures excluded from evidence, RDF and the text sent to Claude; kept in the audit list')
 
 if __name__=='__main__':main()

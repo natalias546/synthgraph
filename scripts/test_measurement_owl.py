@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse, collections, json
 from pathlib import Path
 from lxml import etree
-from rdflib import Graph, RDF, RDFS, OWL, SKOS, URIRef
+from rdflib import Graph, RDF, OWL, SKOS, URIRef
 
 FCORE='https://w3id.org/matsci/feder-derived/core/'
 FMAT='https://w3id.org/matsci/feder-derived/materials/'

@@ -11,9 +11,6 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from src.ontology_loader import Ontology, Profile
 from src.ontology_resolver import OntologyResolver
 from src.pipeline.evidence_context import enrich_structure
-from src.pipeline.pre_llm_review import (make_candidates,new_review,reviewed_selection,
-                                          set_block_decision,set_concept_decision,ReviewRequired,
-                                          approved_documents)
 from src.pipeline.source_rdf import write_source_rdf
 from src.pipeline.scientific_context import local_acronyms
 
@@ -59,24 +56,10 @@ def main():
     assert len(structure['fitted_results'])==2
     assert structure['fitted_results'][1]['uncertainty_notation']=='(5)'
     assert any(a['acronym']=='MR' and a['expansion']=='Magnetoresistance' for a in local_acronyms(structure['semantic_evidence']))
-    stage=make_candidates(structure,resolver)
-    assert any(c['canonical_term']=='Magnetoresistance' for c in stage['concept_registry'])
-    rev=new_review(structure,stage)
-    automatic=reviewed_selection(structure,stage,rev,resolver)
-    assert len(automatic['extract'])>=2 and not automatic['hints']
-    block=next(x for x in stage['evidence_blocks'] if x['paragraph_id']=='P1')
-    set_block_decision(rev,block['id'],'extract')
-    concept=next(c for c in stage['concept_registry'] if c['canonical_term']=='Magnetoresistance')
-    set_concept_decision(rev,stage,resolver,concept['id'],'approve',selected_group='property',
-                         selected_iri=str('https://w3id.org/matsci/ontology/evidence/Magnetoresistance'))
-    selection=reviewed_selection(structure,stage,rev,resolver)
-    assert len(selection['extract'])>=2
-    assert any(h.get('iri') for hs in selection['hints'].values() for h in hs)
-    assert 'MR = Magnetoresistance' in approved_documents(structure,selection)[0]['text']
     with tempfile.TemporaryDirectory() as d:
         out=Path(d)/'source.ttl';count=write_source_rdf(structure,out,'test_paper')
         g=Graph();g.parse(out,format='turtle')
         assert len(g)==count and count>20
-    print('PASS: source segmentation, value parsing, logos/axes, fit parameters, acronym resolution, optional block/concept review, RDF')
+    print('PASS: source segmentation, value parsing, logos/axes, fit parameters, acronym resolution, RDF')
 
 if __name__=='__main__':main()

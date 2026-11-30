@@ -10,7 +10,6 @@ Status: auto_accepted | needs_review | rejected. `verified_semantic_truth` is al
 """
 from __future__ import annotations
 
-from .mapping_policy import assess_context_relation
 
 import re
 from collections import Counter
@@ -217,13 +216,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
                 gap = {"group": group, "proposed_label": prop, "text": obj.get("name") or obj.get("name_in_text")
                        or obj.get("name_in_paper") or obj.get("property_name_in_text") or obj.get("technique_name_in_text")}
                 notes.append("class not in ontology (gap)")
-        if obj.get("extraction_method") == "llm_context_only":
-            # The model's probability is support metadata, not a reason to force
-            # review when the source and active ontology both resolve uniquely.
-            # Unmapped classes and weak evidence are handled by the other gates.
-            pass
-        elif obj.get("candidate_status") == "provisional_not_verified":
-            notes.append("algorithmic measurement association is provisional")
         conf = obj.get("confidence")
         if conf is not None and not (0 <= conf <= 1):
             notes.append(f"confidence out of range ({conf})")
@@ -231,8 +223,9 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         pol = obj.get("polarity")
         if pol in ("negated", "hypothetical"):
             notes.append(f"polarity={pol}")
-        status = "rejected" if issues else (
-            "auto_accepted" if not notes and (obj.get("confidence") or 0) >= min_conf else "needs_review")
+        if (obj.get("confidence") or 0) < min_conf:
+            notes.append(f"confidence {obj.get('confidence') or 0:.2f} below auto-accept threshold {min_conf:.2f}")
+        status = "rejected" if issues else ("auto_accepted" if not notes else "needs_review")
         return {"kind": kind, "id": obj.get("id"), "status": status, "issues": issues, "notes": notes,
                 "evidence_anchors": anchors, "ontology_gap": gap, "verified_semantic_truth": False, "data": obj}
 
@@ -331,9 +324,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             it["notes"].append(f"unknown property label {r['object_id'][5:]}")
         if spec and spec.ontology_iri is None:
             it["notes"].append("predicate not in ontology (gap)")
-        if r.get('extraction_method') == 'resolver_exact_context_phrase':
-            for reason in assess_context_relation(r, spec, it['evidence_anchors']):
-                it['notes'].append('context_policy:' + reason)
         if r.get("polarity") != "affirmed" and r.get("predicate") == "influences":
             it["notes"].append("causal influence is not affirmed; preserve as a qualified claim")
         if r.get("predicate") == "composed_of" and kinds.get(r.get("object_id")) in (
@@ -347,21 +337,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         if it["notes"] and it["status"] == "auto_accepted":
             it["status"] = "needs_review"
         items.append(it)
-
-    # Context links without a unique, valid OWL predicate are explicitly
-    # candidate-graph records. They are never promoted to canonical edges.
-    for i, link in enumerate(p3.get('context_links', []), 1):
-        if link.get('resolution_status') == 'exact_profile_predicate':
-            continue
-        anchors = [anch.anchor(e) for e in link.get('evidence', [])]
-        items.append({
-            'kind': 'context_relation_candidate', 'id': f'CTXREL{i}',
-            'status': 'needs_review', 'issues': [],
-            'notes': ['unresolved_ontology_predicate_or_endpoints'],
-            'evidence_anchors': anchors,
-            'ontology_gap': None, 'verified_semantic_truth': False,
-            'data': {**link, 'id': f'CTXREL{i}', 'confidence': link.get('probability')},
-        })
 
     gaps = [dict(it["ontology_gap"], item=it["id"], kind=it["kind"]) for it in items if it.get("ontology_gap")]
     gaps += [dict(it["technique_gap"], item=it["id"], kind=it["kind"]) for it in items if it.get("technique_gap")]

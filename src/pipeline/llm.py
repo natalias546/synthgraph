@@ -93,10 +93,26 @@ def _plain_text_for_nullable_strings(schema, names: set | None = None) -> set:
     return names
 
 
-def _blank_to_none(data, names: set):
-    """Undo _plain_text_for_nullable_strings on a response: "" back to None for those fields."""
+_NULL_TEXT = {"", "null", "none"}
+
+
+def drop_null_text(data):
+    """Replace the literal words "null"/"None" (any case) with None anywhere in saved extraction data."""
     if isinstance(data, dict):
-        return {k: None if k in names and v == "" else _blank_to_none(v, names) for k, v in data.items()}
+        return {k: drop_null_text(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [drop_null_text(v) for v in data]
+    if isinstance(data, str) and data.strip().lower() in ("null", "none"):
+        return None
+    return data
+
+
+def _blank_to_none(data, names: set):
+    """Undo _plain_text_for_nullable_strings on a response: "" back to None for those fields.
+    The model sometimes writes the word "null"/"None" instead of "", so those count as empty too."""
+    if isinstance(data, dict):
+        return {k: None if k in names and isinstance(v, str) and v.strip().lower() in _NULL_TEXT
+                else _blank_to_none(v, names) for k, v in data.items()}
     if isinstance(data, list):
         return [_blank_to_none(v, names) for v in data]
     return data
@@ -206,6 +222,8 @@ class ClaudeExtractor:
         if cache_path.exists():
             record = json.loads(cache_path.read_text(encoding="utf-8"))
             self.ledger.append({"label": label, "paper_id": paper_id, "cached": True, **record.get("usage", {})})
+            # Replay exactly what was saved: later passes embed this answer in their prompts,
+            # so any change here would change those prompts and miss the cache.
             return schema.model_validate(record["data"]).model_dump()
 
         if self.mock_responder is not None:

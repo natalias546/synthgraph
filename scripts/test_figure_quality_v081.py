@@ -1,4 +1,4 @@
-"""Offline figure classification, parenthesized units, and review summary tests."""
+"""Offline figure classification and parenthesized-unit tests."""
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -6,9 +6,6 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from src.pipeline.source_objects import (
     _visual_assessment, _caption_axis, _apply_axis_unit, _pdf_axis_unit_candidates)
 from src.pipeline.evidence_context import enrich_structure
-from src.pipeline.pre_llm_review import default_evidence_decision, review_summary_table, review_issues
-from src.pipeline.pre_llm_review import new_review
-from scripts.test_optional_preflight import fixture
 
 
 def main():
@@ -53,14 +50,9 @@ def main():
         else:
             assert by_p[pid]['visual_role']==role
     assert 'P2' not in by_p  # the caption cannot redeem a publisher logo
-    assert default_evidence_decision(by_p['P3'])=='exclude'
     assert len(st['plots'])==0
     assert any(x['paragraph_id']=='P2' and x['suspected_misattached_caption']
                for x in st['excluded_decorative_pictures'])
-    paper,candidates,resolver=fixture()
-    summary=review_summary_table(new_review(paper,candidates),candidates)
-    assert {'category','reviewed','not_reviewed','total'}.issubset(summary.columns)
-    assert (summary['reviewed']==0).all()
-    print('PASS: logo/figure disagreements, preflight decorative exclusions, caption and vector units, review status summary')
+    print('PASS: logo/figure disagreements, preflight decorative exclusions, caption and vector units')
 
 if __name__=='__main__':main()

@@ -102,5 +102,10 @@
   "data/publications/Publications/README.txt": "f669554e664227b64ebe463f4627240015562fc71333ae297e44979c3b39687b",
   "data/publications/Publications/publication_manifest.json": "971f3a55ea0f047c4ee86ce712296badd58a677feea6305d0ed8b72dc598a4ac",
   "data/publications/README.txt": "f669554e664227b64ebe463f4627240015562fc71333ae297e44979c3b39687b",
-  "data/publications/publication_manifest.json": "971f3a55ea0f047c4ee86ce712296badd58a677feea6305d0ed8b72dc598a4ac"
+  "data/publications/publication_manifest.json": "971f3a55ea0f047c4ee86ce712296badd58a677feea6305d0ed8b72dc598a4ac",
+  "data/publications/subset/2023_QM012_Weak_anti_localization_effect_in_topological_Ni3In2S2_single_crystal.pdf": "1c10dddb55850a34d902d52a71878d1d4cfbe160d33b3fb3e46cfcf4bd73f0d9",
+  "data/publications/subset/2023_QM027_Make_selenium_reactive_again_synthesis_of_metal_selenides.pdf": "73acacc70900da4e89b2a3a791630088be3937ed2102a580ec03ce02d80f086a",
+  "data/publications/subset/2024_QM058_Synthesis_and_structure_of_a_non_van_der_Waals_two_dimensional_coordination_polymer_with_superconductivity.pdf": "12b72769f78b7b30ddc766cfe09a40229774302d13a0ca662b720cb6f7155842",
+  "data/publications/subset/2025_QM049_Topological_semimetals_with_intrinsic_chirality_as_spin_controlling_electrocatalysts.pdf": "d9d1099dfe2d796bbb8a122b1874bf954ec6c105eaf6181f5266f11f9b3e5552",
+  "data/publications/subset/2026_QM100_Chiral_electronically_decoupled_layers_of_1T_WS2_via_neutral_molecule_intercalation.pdf": "95ce89e37f60b23bace06e4b6009ea3d153f3137940f7665a6d3c9a098150508"
 }

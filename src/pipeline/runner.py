@@ -1,54 +1,52 @@
-"""Orchestrator: runs the stages for each paper, saving data/extractions/<paper_id>/<stage>.json.
+"""Runs the pipeline stages for each paper and saves each result to data/extractions/<paper>/<stage>.json.
 
-A stage is skipped when its saved output was produced from the same inputs
-(fingerprint). Claude responses are additionally cached by exact request, so a
-re-run never pays twice for the same call.
+A stage is skipped when its saved result came from the same inputs (its "fingerprint").
+Claude answers are also cached by exact request, so re-running never pays twice for the same call.
 """
 from __future__ import annotations
 
 import traceback
+from collections import defaultdict
 from functools import cached_property
 from pathlib import Path
 
 from .. import extract as X
-from .config import Config, load_api_key, software_versions
-from .export import GraphBuilder, write_ontology_gaps, write_review_queue
-from .ingest import ingest_pdf
-from .io_utils import StageStore, paper_id_from_filename, read_json, sha256_file, sha256_json, write_json
-from .observations import write_observations
-from .llm import ClaudeExtractor
 from ..ontology_loader import Ontology, Profile
 from ..ontology_resolver import OntologyResolver, annotate_validation
+from . import cost
+from .claim_provenance import link_specimen_mentions
+from .config import Config, load_api_key, software_versions
+from .evidence_context import enrich_structure
+from .export import GraphBuilder, write_ontology_gaps, write_review_queue
+from .io_utils import StageStore, paper_id_from_filename, read_json, sha256_file, sha256_json, write_json
+from .llm import ClaudeExtractor, drop_null_text
+from .materials_link import MPLookup, link_paper, write_links_csv
+from .observations import write_observations
 from .resolve import resolve_paper
 from .schemas import build_schemas
-from .structure import build_structure
-from .evidence_context import enrich_structure
 from .source_rdf import write_source_rdf
-from .pre_llm_review import (make_candidates, read_or_create_review, reviewed_selection,
-                             review_summary, approved_documents, apply_reviewed_mappings, refresh_review, ReviewRequired)
 from .validate import validate_paper
 
-PIPELINE_VERSION = "0.9.3"  # source-grounded reconciliation, optional overrides, selective escalation
-# The Docling conversion is unchanged; reuse the v0.8.1 ingest cache.
-INGEST_CACHE_VERSION = "0.8.1"
-STAGES = ["ingest", "structure", "pre_llm_candidates", "human_review", "algorithmic_registry", "visuals", "pass1", "pass2", "pass3", "context_reconcile", "semantic_escalation", "ontology_resolve", "validate", "post_llm_review", "resolve"]
+PIPELINE_VERSION = "1.1.0"     # 4-pass, whole paper (pre-LLM review removed)
+INGEST_CACHE_VERSION = "0.8.1"  # Docling conversion unchanged: keep reusing saved ingests
+STAGES = ["ingest", "structure", "visuals", "pass1", "pass2", "pass3",
+          "ontology_resolve", "validate", "resolve", "materials_link"]
+PASSES = ("pass1", "pass2", "pass3")
 
 
 class Pipeline:
     def __init__(self, cfg: Config, mock_responder=None):
-        self.cfg = cfg
-        self._mock_responder = mock_responder
-        self._docling = None
         if cfg.parser not in ("docling", "pdfplumber"):
             raise ValueError(f"parser must be 'docling' or 'pdfplumber', not {cfg.parser!r}")
+        self.cfg = cfg
+        self._mock_responder = mock_responder   # tests answer instead of Claude
 
-    # The ontology and Claude client load on first use, so parsing (until="structure")
-    # runs without an ontology file or API key.
+    # Everything below loads on first use, so parsing alone needs no ontology or API key.
     @cached_property
     def ontology(self):
         if self.cfg.ontology_file is None:
-            raise FileNotFoundError(f"No ontology for the LLM stages: {'; '.join(self.cfg.notes)}. Put the .owl in "
-                                    "ontology/ or set ONTOLOGY_FILE; parsing alone needs neither (until='structure').")
+            raise FileNotFoundError(f"No ontology for the LLM stages: {'; '.join(self.cfg.notes)}. "
+                                    "Put the .owl in ontology/ or set ONTOLOGY_FILE.")
         return Ontology(self.cfg.ontology_file)
 
     @cached_property
@@ -61,7 +59,6 @@ class Pipeline:
 
     @cached_property
     def ontology_resolver(self):
-        """Local vocabulary matcher: no API calls, no changes to the OWL ontology."""
         return OntologyResolver(self.profile)
 
     @cached_property
@@ -74,708 +71,277 @@ class Pipeline:
 
     @cached_property
     def llm(self):
-        cfg = self.cfg
-        return ClaudeExtractor(cfg.model, cfg.cache_dir, load_api_key(cfg.project_root),
-                               max_output_tokens=cfg.max_output_tokens, allow_live_calls=cfg.allow_live_calls,
-                               use_prompt_caching=cfg.use_prompt_caching, system_cache_ttl=cfg.system_cache_ttl,
+        c = self.cfg
+        return ClaudeExtractor(c.model, c.cache_dir, load_api_key(c.project_root),
+                               max_output_tokens=c.max_output_tokens, allow_live_calls=c.allow_live_calls,
+                               use_prompt_caching=c.use_prompt_caching, system_cache_ttl=c.system_cache_ttl,
                                mock_responder=self._mock_responder)
 
-    @property
+    @cached_property
     def docling(self):
-        """One Docling converter per Pipeline (its models load once, on first use)."""
-        if self._docling is None:
-            from .docling_ingest import DoclingParser
-            self._docling = DoclingParser(self.cfg.docling)
-        return self._docling
+        from .docling_ingest import DoclingParser
+        return DoclingParser(self.cfg.docling)
 
-    # ------------------------------------------------------------------
+    @cached_property
+    def mp_lookup(self):
+        return MPLookup(self.cfg.cache_dir / "mp", db_version=self.cfg.mp_db_version,
+                        allow_live=self.cfg.mp_allow_live)
+
+    @cached_property
+    def shortlist_mapper(self):
+        from ..ontology_resolver.shortlist import ShortlistMapper
+        llm = ClaudeExtractor(self.cfg.shortlist_model, self.cfg.cache_dir, load_api_key(self.cfg.project_root),
+                              allow_live_calls=self.cfg.allow_live_calls, mock_responder=self._mock_responder)
+        return ShortlistMapper(self.ontology_resolver, llm, min_confidence=self.cfg.shortlist_min_confidence)
+
+    # -- paper files -----------------------------------------------------------
     def papers(self) -> list[Path]:
-        """All PDFs under data/publications/, including subfolders."""
-        return sorted((p for p in self.cfg.papers_dir.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"),
-                      key=lambda p: p.name.lower())
+        """Every PDF under data/publications/ (subfolders included)."""
+        pdfs = (p for p in self.cfg.papers_dir.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf")
+        return sorted(pdfs, key=lambda p: p.name.lower())
 
     def find_papers(self, names) -> list[Path]:
-        """Resolve file names (or stems / paper IDs) to PDFs anywhere under data/publications/."""
-        all_pdfs = self.papers()
-        out, missing = [], []
+        """File names, stems or paper IDs -> PDF paths."""
+        found, missing = [], []
         for n in names:
-            hits = [p for p in all_pdfs if n in (p.name, p.stem, paper_id_from_filename(p))]
-            (out.extend(hits) if hits else missing.append(n))
+            hits = [p for p in self.papers() if n in (p.name, p.stem, paper_id_from_filename(p))]
+            found.extend(hits) if hits else missing.append(n)
         if missing:
             raise FileNotFoundError(f"Not found under {self.cfg.papers_dir}: {missing}")
-        return out
+        return found
 
     def update_checksums(self) -> dict:
-        """Record SHA-256 of every file in data/publications/ in checksums.json (relative paths as keys)."""
+        """Record the SHA-256 of every file in data/publications/ in checksums.json."""
         path = self.cfg.checksums_file
-        current = read_json(path) if path.exists() and path.read_text(encoding="utf-8").strip() else {}
+        sums = read_json(path) if path.exists() and path.read_text(encoding="utf-8").strip() else {}
         for f in sorted(self.cfg.papers_dir.rglob("*")):
             if f.is_file() and not f.name.startswith("."):
-                current[f.relative_to(self.cfg.project_root).as_posix()] = sha256_file(f)
-        write_json(path, dict(sorted(current.items())))
-        return current
+                sums[f.relative_to(self.cfg.project_root).as_posix()] = sha256_file(f)
+        write_json(path, dict(sorted(sums.items())))
+        return sums
 
     def manifest(self) -> dict:
-        papers = self.papers()
-        return {
-            "pipeline_version": PIPELINE_VERSION,
-            "config": self.cfg.as_dict(),
-            "software": software_versions(),
-            "ontology": self.profile.summary(),
-            "llm": self.llm.status,
-            "system_prompt_sha256": sha256_json(self.system),
-            "ontology_notes": self.cfg.notes,
-            "papers": [{"paper_id": paper_id_from_filename(p), "file": p.name, "sha256": sha256_file(p)} for p in papers],
-        }
+        """What produced this run: versions, config, ontology and paper hashes."""
+        return {"pipeline_version": PIPELINE_VERSION, "config": self.cfg.as_dict(),
+                "software": software_versions(), "ontology": self.profile.summary(), "llm": self.llm.status,
+                "system_prompt_sha256": sha256_json(self.system), "ontology_notes": self.cfg.notes,
+                "papers": [{"paper_id": paper_id_from_filename(p), "file": p.name, "sha256": sha256_file(p)}
+                           for p in self.papers()]}
 
-    # ------------------------------------------------------------------
+    # -- one paper -------------------------------------------------------------
     def run_paper(self, pdf: Path, until: str = "resolve", force: tuple = ()) -> dict:
+        """Run the stages for one PDF up to `until`; returns {stage: result}."""
         pid = paper_id_from_filename(pdf)
         store = StageStore(self.cfg.outputs_dir, pid)
         out = {"paper_id": pid}
-        stop_at = STAGES.index(until)
+        last = STAGES.index(until)
 
-        def stage(name, fp_inputs, fn):
-            stage_version = INGEST_CACHE_VERSION if name == "ingest" else PIPELINE_VERSION
-            fp = sha256_json({"v": stage_version, "stage": name, **fp_inputs})
-            cached = None if name in force else store.load(name, fp)
-            if cached is not None:
-                out[name] = cached
-                return cached, fp
-            res = store.save(name, fn(), fp)
-            out[name] = res
-            return res, fp
+        def stage(name, inputs, compute):
+            """Load the saved result if its inputs are unchanged, else compute and save it."""
+            version = INGEST_CACHE_VERSION if name == "ingest" else PIPELINE_VERSION
+            fp = sha256_json({"v": version, "stage": name, **inputs})
+            saved = None if name in force else store.load(name, fp)
+            out[name] = saved if saved is not None else store.save(name, compute(), fp)
+            return out[name], fp
 
+        def done(name):
+            return last < STAGES.index(name)
+
+        # 1. Read the PDF and split it into sections, paragraphs, tables and figures.
         pdf_hash = sha256_file(pdf)
         if self.cfg.parser == "docling":
             from .docling_ingest import load_docling_document, structure_from_docling
-            ing, fp_ing = stage("ingest", {"pdf": pdf_hash, "parser": "docling", "docling": self.docling.fingerprint()},
-                                lambda: self.docling.convert(pdf, store.dir))
-            if stop_at < 1:
+            ing, fp = stage("ingest", {"pdf": pdf_hash, "parser": "docling", "docling": self.docling.fingerprint()},
+                            lambda: self.docling.convert(pdf, store.dir))
+            if done("structure"):
                 return out
-            st, fp_st = stage("structure", {"up": fp_ing},
-                              lambda: enrich_structure(structure_from_docling(load_docling_document(store.dir / "docling.json"), ing, pdf)))
+            st, fp = stage("structure", {"up": fp}, lambda: enrich_structure(
+                structure_from_docling(load_docling_document(store.dir / "docling.json"), ing, pdf)))
         else:
-            ing, fp_ing = stage("ingest", {"pdf": pdf_hash, "parser": "pdfplumber"}, lambda: ingest_pdf(pdf))
-            if stop_at < 1:
+            from .ingest import ingest_pdf
+            from .structure import build_structure
+            ing, fp = stage("ingest", {"pdf": pdf_hash, "parser": "pdfplumber"}, lambda: ingest_pdf(pdf))
+            if done("structure"):
                 return out
-            st, fp_st = stage("structure", {"up": fp_ing}, lambda: enrich_structure(build_structure(ing)))
-        # Flat reading-order list for the LLM notebooks (same shape as the old text pass).
+            st, fp = stage("structure", {"up": fp}, lambda: enrich_structure(build_structure(ing)))
         write_observations(st, store.dir / "observations.json")
-        # Source-level RDF is provisional: never add unverified axis/fit guesses
-        # to the curated Neo4j graph by mistake.
         write_source_rdf(st, store.dir / "source_records.ttl", pid)
-        if stop_at < STAGES.index("pre_llm_candidates"):
-            return out
-        candidates, fp_candidates = stage(
-            "pre_llm_candidates", {"up": fp_st, "resolver": self.ontology_resolver.fingerprint},
-            lambda: make_candidates(st, self.ontology_resolver))
-        if stop_at < STAGES.index("human_review"):
-            return out
-        review_path = store.dir / "pre_llm_review.json"
-        if self.cfg.pre_llm_review:
-            try:
-                review = read_or_create_review(review_path, st, candidates)
-            except ReviewRequired:
-                # Safe preflight repair: preserve the old file, generate a new
-                # pending manifest and candidate proposals. NO old approvals
-                # can reach a paid stage without explicit confirmation.
-                refresh = refresh_review(review_path, st, candidates, self.ontology_resolver)
-                review = refresh["review"]
-            out["human_review"] = {"path": str(review_path), "summary": review_summary(review, candidates)}
-        else:
-            out["human_review"] = {"skipped": True, "reason": "Config.pre_llm_review is False (full paper sent)"}
-        if stop_at < STAGES.index("algorithmic_registry"):
-            return out
-        # Prepare deterministic, evidence-only Pass 1/2 records before paid calls.
-        # This stage is part of preflight and is available in the notebook.
-        selection = self._selection(st, candidates, review_path)
-        if self.cfg.extraction_mode == "algorithmic":
-            from .algorithmic_extraction import build_algorithmic_registry
-            registry, fp_registry = stage(
-                "algorithmic_registry",
-                {"up": fp_candidates, "review": selection["review_fingerprint"],
-                 "mode": self.cfg.extraction_mode},
-                lambda: build_algorithmic_registry(st, candidates, selection, self.ontology_resolver))
-        else:
-            registry, fp_registry = stage(
-                "algorithmic_registry", {"up": fp_candidates, "mode": "four_pass"},
-                lambda: {"skipped": True, "mode": "four_pass"})
-        if stop_at < STAGES.index("visuals"):
-            return out
-        # Select primary source text automatically (with explicit exclusions); paid vision stays opt-in.
-        full_paper = selection.get("full_paper", False)
-        approved_visuals = set(selection["approved_visuals"])
-        if self.cfg.extraction_mode == "algorithmic":
-            from .algorithmic_context import CONTEXT_SYSTEM
-            vision_system = CONTEXT_SYSTEM
-        else:
-            vision_system = self.system
-        # A visual crop must be opted in by its source paragraph ID.
-        relevant_tables = [t for t in st.get("tables", []) if t.get("paragraph_id") in approved_visuals]
-        relevant_figures = [f for f in st.get("figures", []) if f.get("paragraph_id") in approved_visuals]
 
-        def do_visuals():
-            if self.cfg.parser == "docling":
-                if not relevant_tables and not relevant_figures:
-                    return {"overrides": {}, "added": [], "skipped": True}
-                chosen = {**st, "tables": relevant_tables, "figures": relevant_figures}
-                return X.run_visuals_docling(self.llm, self.schemas, chosen, store.dir, pid, vision_system,
-                                             self.cfg.table_vision, self.cfg.figure_vision)
-            if self.cfg.table_vision == "never":
-                return {"overrides": {}, "added": [], "skipped": True}
-            filtered = st if full_paper else {
-                **st, "paragraphs": [p for p in st["paragraphs"] if p["id"] in approved_visuals]}
-            if not filtered["paragraphs"] or not X.table_pages(filtered):
-                return {"overrides": {}, "added": [], "skipped": True}
-            return {"overrides": {}, "added": X.run_table_vision(self.llm, self.schemas, pdf, filtered, pid, vision_system),
-                    "pages": X.table_pages(filtered)}
-        vis, fp_vis = stage("visuals", {"up": fp_candidates, "review": selection["review_fingerprint"],
-                                        "approved_visuals": sorted(approved_visuals),
-                                        "model": self.cfg.model, "table_vision": self.cfg.table_vision,
-                                        "figure_vision": self.cfg.figure_vision}, do_visuals)
-        if stop_at < STAGES.index("pass1"):
+        # 2. Claude reads table images Docling couldn't structure (and figures if figure_vision is on).
+        if done("visuals"):
             return out
+        vis, _ = stage("visuals", self._visual_inputs(fp), lambda: self._visuals(pdf, st, store.dir, pid))
 
-        paragraphs, docs, llm_fp = self._llm_inputs(st, vis, selection)
-        if self.cfg.extraction_mode == "algorithmic":
-            p1, fp1 = stage("pass1", {"up": fp_registry, "mode": "algorithmic"},
-                             lambda: registry["pass1"])
-        else:
-            p1, fp1 = stage("pass1", llm_fp,
-                             lambda: X.run_pass1(self.llm, self.schemas, self.system,
-                                                 docs, self.fewshot, pid, self.profile))
-        from .claim_provenance import link_specimen_mentions
-        specimen_links = link_specimen_mentions(st, p1)
-        write_json(store.dir / "specimen_link_candidates.json", specimen_links)
-        out["specimen_links"] = {"path": str(store.dir / "specimen_link_candidates.json"),
-                                  "unique_formula_candidates": sum(bool(s['matched_sample_id']) for s in specimen_links),
-                                  "unresolved": sum(not s['matched_sample_id'] for s in specimen_links)}
-        if stop_at < STAGES.index("pass2"):
-            return out
-        if self.cfg.extraction_mode == "algorithmic":
-            p2, fp2 = stage("pass2", {"up": fp1, "registry": fp_registry, "mode": "algorithmic"},
-                            lambda: registry["pass2"])
-        else:
-            p2, fp2 = stage("pass2", {**llm_fp, "up": fp1},
-                            lambda: X.run_pass2(self.llm, self.schemas, self.system,
-                                                docs, self.fewshot, p1, pid, self.profile))
-        if stop_at < STAGES.index("pass3"):
-            return out
-        if self.cfg.extraction_mode == "algorithmic":
-            from .algorithmic_context import run_algorithmic_context
-            p3, fp3 = stage("pass3", {**llm_fp, "up": fp2, "registry": fp_registry},
-                            lambda: run_algorithmic_context(self.llm, docs, registry, st, pid))
-        else:
-            p3, fp3 = stage("pass3", {**llm_fp, "up": fp2},
-                            lambda: X.run_pass3(self.llm, self.schemas, self.system,
-                                                docs, self.fewshot, self.profile, p1, p2, pid))
-        if self.cfg.extraction_mode == "algorithmic":
-            from .payload_manifest import save_immutable_snapshot
-            preflight_snapshot = save_immutable_snapshot(store.dir, "preflight_package", {
-                "documents": docs, "algorithmic_registry": registry,
-                "selected_primary_sentence_ids": [e["id"] for e in selection.get("extract", [])],
-                "ontology_profile": self.ontology_resolver.fingerprint,
-            })
-            pass3_snapshot = save_immutable_snapshot(store.dir, "original_pass3", p3)
-            write_json(store.dir / "preflight_package_manifest.json", {
-                "paper_id": pid, "source_snapshot": preflight_snapshot,
-                "original_llm_output_snapshot": pass3_snapshot,
-                "immutable_snapshots": True,
-            })
-        if stop_at < STAGES.index("context_reconcile"):
-            return out
-        if self.cfg.extraction_mode == "algorithmic":
-            from .context_reconcile import reconcile_context
-            reconciliation, fp_reconcile = stage("context_reconcile",
-                {"up": fp3, "registry": fp_registry},
-                lambda: reconcile_context(registry, p3, st))
-        else:
-            reconciliation, fp_reconcile = stage("context_reconcile", {"up": fp3, "mode": "four_pass"},
-                lambda: {"extraction": p3, "skipped": True})
-        if stop_at < STAGES.index("semantic_escalation"):
-            return out
-        # Additional paid semantic clarification is OFF by default. Even when
-        # enabled it is bounded and does not rewrite the original provider reply.
-        if self.cfg.extraction_mode == "algorithmic" and self.cfg.allow_semantic_escalation:
-            from .semantic_escalation import run_semantic_escalation
-            from .context_reconcile import reconcile_context
-            answered = {a.get('ambiguity_id') for a in reconciliation.get('audit', [])
-                        if a.get('status') in ('context_supported', 'already_represented')}
-            unresolved = [a['id'] for a in registry.get('ambiguities', [])
-                          if a.get('id') not in answered]
-            escalation, fp_esc = stage("semantic_escalation",
-                {"up": fp_reconcile, "unresolved": sha256_json(unresolved),
-                 "budget": self.cfg.semantic_escalation_max_usd,
-                 "limit": self.cfg.semantic_escalation_max_questions,
-                 "model": self.cfg.model},
-                lambda: run_semantic_escalation(self.llm, registry, st, self.cfg, pid, unresolved))
-            if escalation.get('context_assessments'):
-                extra = {**reconciliation['extraction'],
-                         'context_assessments': reconciliation['extraction'].get('context_assessments', [])
-                                                + escalation['context_assessments']}
-                reconciled_extraction = reconcile_context(registry, extra, st)['extraction']
-            else:
-                reconciled_extraction = reconciliation['extraction']
-        else:
-            escalation, fp_esc = stage("semantic_escalation", {"up": fp_reconcile, "enabled": False},
-                                       lambda: {"skipped": True, "reason": "disabled_or_baseline"})
-            reconciled_extraction = reconciliation['extraction']
-        if stop_at < STAGES.index("ontology_resolve"):
-            return out
-        from .post_llm_review import read_mapping_decisions, apply_mapping_overrides
-        overrides_path = store.dir / "mapping_decisions.json"
-        decisions = read_mapping_decisions(overrides_path) if self.cfg.extraction_mode == 'algorithmic' else {'decisions': []}
-        decisions_hash = sha256_json(decisions)
-        def do_resolve():
-            result = self.ontology_resolver.resolve_extraction(
-                {"pass1": p1, "pass2": p2, "pass3": reconciled_extraction})
-            result = apply_reviewed_mappings(result, selection, self.ontology_resolver)
-            if self.cfg.extraction_mode == 'algorithmic':
-                result = apply_mapping_overrides(result, decisions, self.ontology_resolver, st)
-            return result
-        aligned, fp_aligned = stage("ontology_resolve",
-            {"up": fp_esc, "resolver": self.ontology_resolver.fingerprint,
-             "decisions": decisions_hash}, do_resolve)
-        if stop_at < STAGES.index("validate"):
-            return out
+        # 3. Claude's three extraction passes over the paper text.
+        paragraphs, docs, llm_fp = self._llm_inputs(st, vis)
+        run_pass = {
+            "pass1": lambda p: X.run_pass1(self.llm, self.schemas, self.system, docs, self.fewshot, pid, self.profile),
+            "pass2": lambda p: X.run_pass2(self.llm, self.schemas, self.system, docs, self.fewshot,
+                                           p["pass1"], pid, self.profile),
+            "pass3": lambda p: X.run_pass3(self.llm, self.schemas, self.system, docs, self.fewshot,
+                                           self.profile, p["pass1"], p["pass2"], pid),
+        }
+        passes, up = {}, None
+        for name in PASSES:
+            if done(name):
+                return out
+            passes[name], up = stage(name, {**llm_fp, **({"up": up} if up else {})},
+                                     lambda: run_pass[name](passes))
+            if name == "pass1":
+                self._save_specimen_links(st, passes["pass1"], store.dir, out)
+        passes = {k: drop_null_text(v) for k, v in passes.items()}   # Claude sometimes writes "null" as text
 
-        def do_validate():
-            validated = validate_paper(aligned, paragraphs, self.profile,
-                                       self.cfg.min_confidence_for_auto_accept,
-                                       approved_primary_sentence_ids=(
-                                           None if full_paper else {e["id"] for e in selection["extract"]}),
-                                       approved_visual_paragraph_ids=set(selection["approved_visuals"]))
-            return annotate_validation(validated, aligned)
+        # 4. Match terms to ontology classes, check everything against the source, merge duplicates.
+        if done("ontology_resolve"):
+            return out
+        aligned, fp = stage("ontology_resolve",
+                            {"up": up, "resolver": self.ontology_resolver.fingerprint,
+                             "shortlist": self.shortlist_mapper.fingerprint if self.cfg.shortlist_mapping else None},
+                            lambda: self._resolve_terms(passes, pid))
+        if done("validate"):
+            return out
+        val, fp = stage("validate", {"up": fp, "profile": sha256_json(self.profile.summary()),
+                                     "min_conf": self.cfg.min_confidence_for_auto_accept},
+                        lambda: self._validate(aligned, paragraphs, st))
+        if done("resolve"):
+            return out
+        res, fp = stage("resolve", {"up": fp}, lambda: resolve_paper(val))
 
-        val, fp_val = stage("validate", {"up": fp_aligned,
-                                       "profile": sha256_json(self.profile.summary()),
-                                       "min_conf": self.cfg.min_confidence_for_auto_accept}, do_validate)
-        if stop_at < STAGES.index("post_llm_review"):
-            return out
-        if self.cfg.extraction_mode == 'algorithmic':
-            from .post_llm_review import build_post_llm_manifest
-            # Save mapping dependencies in a separate machine artifact;
-            # mapping_decisions.json remains an explicit, independent overlay.
-            old_mapping_manifest = store.load('post_llm_review')
-            manifest, fp_manifest = stage('post_llm_review',
-                {'up': fp_val, 'decisions': decisions_hash},
-                lambda: build_post_llm_manifest(val, aligned, st, self.ontology_resolver,
-                                                decisions, old_mapping_manifest))
-        else:
-            manifest, fp_manifest = stage('post_llm_review', {'up': fp_val, 'mode': 'four_pass'},
-                                          lambda: {'skipped': True, 'mode': 'four_pass'})
-        if self.cfg.extraction_mode == 'algorithmic':
-            from .payload_manifest import save_immutable_snapshot
-            save_immutable_snapshot(store.dir, 'post_llm_review', manifest)
-        if stop_at < STAGES.index("resolve"):
-            return out
-        stage("resolve", {"up": fp_manifest}, lambda: resolve_paper(val))
+        # 5. Optional: link materials to Materials Project entries.
+        if self.cfg.mp_link or until == "materials_link":
+            stage("materials_link", {"up": fp, "mp": self.mp_lookup.fingerprint()},
+                  lambda: link_paper(res, st, self.mp_lookup))
         out["meta"] = {"title": st["title"], "pdf": pdf.name, "sha256": pdf_hash,
-                       "extraction_mode": self.cfg.extraction_mode,
-                       "review_fingerprint": selection["review_fingerprint"],
-                       "selected_primary_sentence_ids": [e["id"] for e in selection["extract"]],
-                       "approved_primary_sentence_ids": [e["id"] for e in selection["extract"]],
-                       "approved_visual_paragraph_ids": selection["approved_visuals"],
                        "documents": [{"chunk": d["chunk"], "chars": d["chars"]} for d in docs],
-                       "provider_usage": [u for u in getattr(self.llm, 'ledger', [])
-                                          if u.get('paper_id') == pid]}
+                       "provider_usage": [u for u in self.llm.ledger if u.get("paper_id") == pid]}
         return out
 
-    def recompute_local_mappings(self, paper_id: str) -> dict:
-        """Revalidate changed mappings from SAVED passes, with no model client or PDF parsing.
+    # -- steps used by run_paper -------------------------------------------------
+    def _visual_inputs(self, structure_fp) -> dict:
+        c = self.cfg
+        return {"up": structure_fp, "model": c.model, "table_vision": c.table_vision, "figure_vision": c.figure_vision}
 
-        This safe path never invokes run_paper(), _ask_chunks(), or Claude.
-        Use after editing mapping_decisions.json or updating the active OWL.
-        """
-        if self.cfg.extraction_mode != 'algorithmic':
-            raise ValueError('Mapping-only recomputation is supported in algorithmic mode')
-        store = StageStore(self.cfg.outputs_dir, paper_id)
-        cached = {s: store.load(s) for s in ('structure', 'pre_llm_candidates',
-                                            'algorithmic_registry', 'pass1', 'pass2', 'pass3', 'visuals')}
-        required = ('structure', 'pre_llm_candidates', 'algorithmic_registry', 'pass1', 'pass2', 'pass3')
-        missing = [x for x in required if cached[x] is None]
-        if missing:
-            raise FileNotFoundError('Missing saved stages for local recompute: '+', '.join(missing))
-        st = cached['structure']; c = cached['pre_llm_candidates']
-        selection = self._selection(st, c, store.dir / 'pre_llm_review.json')
-        from .context_reconcile import reconcile_context
-        from .post_llm_review import (read_mapping_decisions, apply_mapping_overrides,
-                                       build_post_llm_manifest)
-        raw = reconcile_context(cached['algorithmic_registry'], cached['pass3'], st)
-        escalated = store.load('semantic_escalation') or {}
-        if escalated.get('context_assessments'):
-            enhanced = {**raw['extraction'],
-                        'context_assessments': raw['extraction'].get('context_assessments', [])
-                                                + escalated['context_assessments']}
-            p3 = reconcile_context(cached['algorithmic_registry'], enhanced, st)['extraction']
-        else:
-            p3 = raw['extraction']
-        original = {'pass1': cached['pass1'], 'pass2': cached['pass2'], 'pass3': p3}
-        aligned = apply_reviewed_mappings(self.ontology_resolver.resolve_extraction(original),
-                                          selection, self.ontology_resolver)
-        decisions = read_mapping_decisions(store.dir / 'mapping_decisions.json')
-        aligned = apply_mapping_overrides(aligned, decisions, self.ontology_resolver, st)
-        from collections import defaultdict
-        cues = defaultdict(set)
-        for ev in st.get('semantic_evidence', []):
-            cues[ev['paragraph_id']].update(ev.get('scientific_roles', []))
-        vis = cached['visuals'] or {'overrides': {}, 'added': []}
-        paragraphs = [{**p, **vis.get('overrides', {}).get(p['id'], {}),
-                       'scientific_cues': sorted(cues[p['id']])} for p in st['paragraphs']]
-        paragraphs += vis.get('added', [])
-        val = validate_paper(aligned, paragraphs, self.profile,
-                             self.cfg.min_confidence_for_auto_accept,
-                             approved_primary_sentence_ids=(None if selection.get('full_paper') else
-                             {e['id'] for e in selection.get('extract', [])}),
-                             approved_visual_paragraph_ids=set(selection.get('approved_visuals', [])))
-        val = annotate_validation(val, aligned)
-        old_manifest = store.load('post_llm_review')
-        manifest = build_post_llm_manifest(val, aligned, st, self.ontology_resolver,
-                                           decisions, old_manifest)
-        key = sha256_json({'source': cached['pass3'].get('_fingerprint'),
-                          'decisions': decisions, 'ontology': self.ontology_resolver.fingerprint})
-        store.save('ontology_resolve', aligned, key)
-        store.save('validate', val, key)
-        store.save('post_llm_review', manifest, key)
-        from .payload_manifest import save_immutable_snapshot
-        save_immutable_snapshot(store.dir, 'post_llm_review', manifest)
-        final = store.save('resolve', resolve_paper(val), key)
-        return {'paper_id': paper_id, 'ontology_resolve': aligned, 'validate': val,
-                'post_llm_review': manifest, 'resolve': final,
-                'llm_calls': 0, 'recalculation': 'local_only'}
+    def _visuals(self, pdf, st, out_dir, pid) -> dict:
+        """Claude transcribes tables Docling couldn't structure (and describes figures if figure_vision is on)."""
+        skipped = {"overrides": {}, "added": [], "skipped": True}
+        if self.cfg.parser == "docling":
+            if not st.get("tables") and not st.get("figures"):
+                return skipped
+            return X.run_visuals_docling(self.llm, self.schemas, st, out_dir, pid, self.system,
+                                         self.cfg.table_vision, self.cfg.figure_vision)
+        if self.cfg.table_vision == "never" or not X.table_pages(st):
+            return skipped
+        return {"overrides": {}, "added": X.run_table_vision(self.llm, self.schemas, pdf, st, pid, self.system),
+                "pages": X.table_pages(st)}
 
-    def _selection(self, st, candidates, review_path) -> dict:
-        """What Claude may read. With Config.pre_llm_review off: the whole paper and every table/figure crop
-        (table_vision/figure_vision still apply). With it on: automatically selected evidence (explicit exclusions honored), and opted-in crops."""
-        if not self.cfg.pre_llm_review:
-            visuals = [x["paragraph_id"] for x in st.get("tables", []) + st.get("figures", [])
-                       if x.get("paragraph_id")]
-            return {"full_paper": True, "extract": [], "context_only": [], "hints": {},
-                    "review_fingerprint": None, "approved_visuals": visuals, "counts": {}}
-        review = read_or_create_review(review_path, st, candidates)
-        return reviewed_selection(st, candidates, review, self.ontology_resolver)
-
-    def _documents(self, st, paragraphs, selection) -> list[dict]:
-        if selection.get("full_paper"):
-            return X.build_documents({**st, "paragraphs": paragraphs}, st["title"],
-                                     self.cfg.skip_sections, self.cfg.max_chars_per_call)
-        return approved_documents(st, selection, self.cfg.max_chars_per_call)
-
-    def _llm_inputs(self, st, vis, selection):
-        """Paragraphs (with table/figure vision applied), the documents sent to Claude, and the fingerprint
-        inputs of the Claude passes."""
-        from collections import defaultdict
-        cues = defaultdict(set)
+    def _llm_inputs(self, st, vis):
+        """Paragraphs with table/figure transcriptions applied, the text chunks sent to Claude, and their fingerprint."""
+        cues = defaultdict(set)   # scientific roles detected per paragraph (a hint shown to Claude)
         for ev in st.get("semantic_evidence", []):
             cues[ev["paragraph_id"]].update(ev.get("scientific_roles", []))
-        paragraphs = [{**p, **vis["overrides"].get(p["id"], {}),
-                       "scientific_cues": sorted(cues[p["id"]])} for p in st["paragraphs"]] + vis["added"]
-        docs = self._documents(st, paragraphs, selection)
-        if selection.get("full_paper"):  # vision transcriptions are already in the full document
-            return paragraphs, docs, self._llm_fp(docs, selection)
-        # Transcriptions from explicitly approved vision assets may supplement
-        # the source sentence packets; they are never silently included.
-        visual_paragraphs = [p for p in paragraphs if p.get("text_source") == "claude_vision"
-                             and p["id"] in selection["approved_visuals"]]
-        visual_paragraphs += [p for p in vis.get("added", []) if p.get("provenance") == "claude_vision"]
-        if visual_paragraphs:
-            extras = X.build_documents({**st, "paragraphs": visual_paragraphs}, st["title"],
-                                       self.cfg.skip_sections, self.cfg.max_chars_per_call)
-            for extra in extras:
-                extra["chunk"] = len(docs)
-                docs.append(extra)
-        return paragraphs, docs, self._llm_fp(docs, selection)
+        paragraphs = [{**p, **vis["overrides"].get(p["id"], {}), "scientific_cues": sorted(cues[p["id"]])}
+                      for p in st["paragraphs"]] + vis["added"]
+        docs = X.build_documents({**st, "paragraphs": paragraphs}, st["title"],
+                                 self.cfg.skip_sections, self.cfg.max_chars_per_call)
+        fp = {"docs": sha256_json([d["text"] for d in docs]), "system": sha256_json(self.system),
+              "fewshot": sha256_json(self.fewshot), "cfg": self.cfg.fingerprint_fields(),
+              "schemas": sha256_json({k: v.model_json_schema() for k, v in self.schemas.items()})}
+        return paragraphs, docs, fp
 
-    def _llm_fp(self, docs, selection) -> dict:
-        if self.cfg.extraction_mode == "algorithmic":
-            from .algorithmic_context import CONTEXT_SYSTEM, CONTEXT_SCHEMAS
-            return {"review": selection["review_fingerprint"],
-                    "docs": sha256_json([d["text"] for d in docs]),
-                    "system": sha256_json(CONTEXT_SYSTEM),
-                    "cfg": self.cfg.fingerprint_fields(),
-                    "schemas": sha256_json({k: v.model_json_schema()
-                                            for k, v in CONTEXT_SCHEMAS.items()})}
-        return {"review": selection["review_fingerprint"], "candidates": self.ontology_resolver.fingerprint,
-                "docs": sha256_json([d["text"] for d in docs]), "system": sha256_json(self.system),
-                "fewshot": sha256_json(self.fewshot), "cfg": self.cfg.fingerprint_fields(),
-                "schemas": sha256_json({k: v.model_json_schema() for k, v in self.schemas.items()})}
+    def _save_specimen_links(self, st, pass1, out_dir, out):
+        """Which sample each formula mention in the text most likely refers to (a review aid)."""
+        links = link_specimen_mentions(st, pass1)
+        write_json(out_dir / "specimen_link_candidates.json", links)
+        out["specimen_links"] = {"path": str(out_dir / "specimen_link_candidates.json"),
+                                 "unique_formula_candidates": sum(bool(s["matched_sample_id"]) for s in links),
+                                 "unresolved": sum(not s["matched_sample_id"] for s in links)}
 
-    def _pass_saved(self, pid, st, passes, selection=None) -> bool:
-        """True only when the exact reviewed input and output-stage hashes match."""
-        if self.cfg.extraction_mode == "algorithmic":
-            # The existing four-pass cache-chain cannot certify a two-call run.
-            # Conservatively estimate a fresh extraction; cache mechanisms still
-            # skip actual repeated stages through their exact fingerprints.
-            return False
-        store = StageStore(self.cfg.outputs_dir, pid)
-        if selection is None:
-            return False
-        can = store.load("pre_llm_candidates")
-        if not can:
-            return False
-        visual_fp = sha256_json({"v": PIPELINE_VERSION, "stage": "visuals",
-                                 "up": can.get("_fingerprint"),
-                                 "review": selection["review_fingerprint"],
-                                 "approved_visuals": sorted(selection["approved_visuals"]),
-                                 "model": self.cfg.model,
-                                 "table_vision": self.cfg.table_vision,
-                                 "figure_vision": self.cfg.figure_vision})
-        vis = store.load("visuals", visual_fp)
-        if not vis:
-            return False
-        if passes == 0:
-            return True
-        llm_fp = self._llm_inputs(st, vis, selection)[2]
-        up = None
-        for k in range(1, passes + 1):
-            inputs = {**llm_fp, **({"up": up} if up else {})}
-            up = sha256_json({"v": PIPELINE_VERSION, "stage": f"pass{k}", **inputs})
-            if store.load(f"pass{k}", up) is None:
-                return False
-        return True
-
-    def estimate_cost_from_preflight(self, package: dict, until: str = "resolve",
-                                     show: bool = True) -> dict:
-        """Price the EXACT reviewed text packets previewed by the notebook.
-
-        package = {paper_id, structure, selection, documents}, where documents
-        is transmission_tables(...)["packets_raw"]. Do not rerun preflight or
-        silently skip a saved extraction: this is a fresh-run cost projection.
-        Token counting may use a provider's free count endpoint, but no model
-        extraction or vision call is made.
-        """
-        from . import cost
-        pid = package["paper_id"]
-        st = package["structure"]
-        selection = package["selection"]
-        docs = package["documents"]
-        if not isinstance(docs, list) or not docs or any(
-                not isinstance(d, dict) or not isinstance(d.get("text"), str)
-                for d in docs):
-            raise ValueError("Preflight package must contain nonempty raw text packets")
-        # Guard against a notebook where the review was changed after the table
-        # was built, or packets were accidentally edited/reordered in memory.
-        expected = self._documents(st, st["paragraphs"], selection)
-        if [d["text"] for d in expected] != [d["text"] for d in docs]:
-            raise ValueError("Preflight package no longer matches the selected evidence; "
-                             "rerun the transmission preview cell before costing")
-        stop = STAGES.index(until)
-        passes = (2 if stop >= STAGES.index("pass3") else 0) if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic" \
-            else max(0, min(3, stop - STAGES.index("visuals")))
-        count = cost.TokenCounter(self.llm.client, self.cfg.model)
-        if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
-            from .algorithmic_context import CONTEXT_SYSTEM
-            system_tokens = count(CONTEXT_SYSTEM)
-        else:
-            system_tokens = count(self.system)
-        approved_assets = set(selection.get("approved_visuals", []))
-        images = 0
-        if stop >= STAGES.index("visuals"):
-            if self.cfg.parser == "docling":
-                if self.cfg.table_vision != "never":
-                    images += sum(1 for t in st.get("tables", [])
-                                  if t.get("paragraph_id") in approved_assets and t.get("crop")
-                                  and (self.cfg.table_vision == "always" or
-                                       (self.cfg.table_vision == "fallback" and t.get("needs_vision"))))
-                if self.cfg.figure_vision:
-                    images += sum(1 for f in st.get("figures", [])
-                                  if f.get("paragraph_id") in approved_assets and f.get("crop"))
-            elif self.cfg.table_vision != "never":
-                images = len({p["page"] for p in st["paragraphs"]
-                              if p["id"] in approved_assets
-                              and (p["kind"] == "table" or
-                                   p.get("caption_of", "").startswith("table"))})
-        registry_tokens = 0
-        registry_tokens_by_chunk = []
-        algorithmic_inputs_by_chunk = []
-        if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
-            from .algorithmic_extraction import build_algorithmic_registry
-            from .algorithmic_context import planned_context_inputs
-            candidates = package.get("candidates")
-            if candidates is None:
-                candidates = StageStore(self.cfg.outputs_dir, pid).load("pre_llm_candidates") if hasattr(self.cfg, "outputs_dir") else None
-            if candidates is None:
-                raise ValueError("Algorithmic preflight cost requires candidate-stage data. "
-                                 "Add 'candidates': cand_review to preflight_package")
-            fresh = build_algorithmic_registry(st, candidates, selection, self.ontology_resolver)
-            supplied = package.get("algorithmic_registry")
-            if supplied is not None and sha256_json({k: supplied.get(k) for k in fresh}) != sha256_json(fresh):
-                raise ValueError("Algorithmic registry changed; rerun preflight before costing")
-            plans = planned_context_inputs(fresh, st, docs)
-            algorithmic_inputs_by_chunk = [{
-                'source3a_tokens': count(p['source3a']),
-                'task3a_tokens': count(p['task3a']),
-                'source3b_tokens': count(p['source3b']) if p['run3b'] else 0,
-                'task3b_tokens': count(p['task3b']) if p['run3b'] else 0,
-                'run3b': p['run3b'],
-            } for p in plans]
-            registry_tokens_by_chunk = [p['task3a_tokens'] for p in algorithmic_inputs_by_chunk]
-            registry_tokens = sum(registry_tokens_by_chunk)
-        rows = [{"paper_id": pid,
-                 "doc_tokens": [count(d["text"]) for d in docs] if passes else [],
-                 "registry_tokens": registry_tokens,
-                 "registry_tokens_by_chunk": registry_tokens_by_chunk,
-                 "algorithmic_inputs_by_chunk": algorithmic_inputs_by_chunk,
-                 "images": images,
-                 "saved": False}]
-        outputs = cost.output_range(cost.observed_outputs(self.cfg.cache_dir, self.cfg.model))
-        result = cost.estimate(self.cfg.model, system_tokens, rows, outputs,
-                               passes, mode=getattr(self.cfg, "extraction_mode", "four_pass"))
-        result["source"] = "preflight_package"
-        result["extraction_mode"] = getattr(self.cfg, "extraction_mode", "four_pass")
-        result["packet_count"] = len(docs)
-        result["packet_sha256"] = sha256_json([d["text"] for d in docs])
-        if (getattr(self.cfg, 'extraction_mode', 'four_pass') == 'algorithmic'
-                and getattr(self.cfg, 'allow_semantic_escalation', False)):
-            from .semantic_escalation import plan_semantic_escalation
-            plan = plan_semantic_escalation(fresh, st, self.cfg)
-            potential = min(self.cfg.semantic_escalation_max_usd,
-                            plan.get('cost_upper_usd', 0.0)) if plan.get('will_call') else 0.0
-            result['escalation_potential_high_usd'] = potential
-            result['high_usd'] += potential
-            if result['rows']:
-                result['rows'][0]['high_usd'] += potential
-        result["text"] = cost.summary_text(self.cfg.model, system_tokens,
-                                            count.exact, outputs, result)
-        result["text"] += ("\n  input: EXACT preflight preview packets "
-                            f"({len(docs)} chunks; hypothetical fresh extraction, "
-                            "not zeroed by an existing cached run)")
-        if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
-            result["text"] += ("\n  3b input is a preflight projection; context links generated "
-                               "by 3a can expand the second request. Actual usage is authoritative.")
-        if images:
-            result["text"] += ("\n  Note: opted-in vision can create extra "
-                               "transcription text packets not in this preview.")
-        if show:
-            print(result["text"], flush=True)
+    def _resolve_terms(self, passes, pid) -> dict:
+        result = self.ontology_resolver.resolve_extraction(passes)
+        if self.cfg.shortlist_mapping:
+            result = self.shortlist_mapper.apply(result, paper_id=pid)
         return result
 
+    def _validate(self, aligned, paragraphs, st) -> dict:
+        visuals = {x["paragraph_id"] for x in st.get("tables", []) + st.get("figures", []) if x.get("paragraph_id")}
+        val = validate_paper(aligned, paragraphs, self.profile, self.cfg.min_confidence_for_auto_accept,
+                             approved_primary_sentence_ids=None, approved_visual_paragraph_ids=visuals)
+        return annotate_validation(val, aligned)
+
+    # -- cost ------------------------------------------------------------------
+    def _images(self, st, until) -> int:
+        """How many table/figure images Claude would look at."""
+        c = self.cfg
+        if STAGES.index(until) < STAGES.index("visuals"):
+            return 0
+        if c.parser != "docling":
+            return 0 if c.table_vision == "never" else len(X.table_pages(st))
+        tables = sum(1 for t in st.get("tables", []) if t.get("crop")
+                     and (c.table_vision == "always" or (c.table_vision == "fallback" and t.get("needs_vision"))))
+        figures = sum(1 for f in st.get("figures", []) if f.get("crop"))
+        return (0 if c.table_vision == "never" else tables) + (figures if c.figure_vision else 0)
+
     def estimate_cost(self, papers=None, until="resolve", show=True) -> dict:
-        """What the Claude stages up to `until` would cost, before calling anything. With
-        Config.pre_llm_review on, automatically selected text and explicitly opted-in vision are counted."""
-        from . import cost
-        stop = STAGES.index(until)
-        passes = (2 if stop >= STAGES.index("pass3") else 0) if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic" \
-            else max(0, min(3, stop - STAGES.index("visuals")))
-        # With review on, fail closed for the complete batch before contacting token-counting APIs.
-        approved = []
-        for pdf in papers or self.papers():
-            pid = paper_id_from_filename(pdf)
-            r = self.run_paper(pdf, until="human_review")
-            st, candidates = r["structure"], r["pre_llm_candidates"]
-            selection = self._selection(st, candidates, StageStore(self.cfg.outputs_dir, pid).dir / "pre_llm_review.json")
-            approved.append((pdf, pid, st, selection))
+        """Estimated Claude cost of the stages up to `until`, printed before anything is called."""
         count = cost.TokenCounter(self.llm.client, self.cfg.model)
-        if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
-            from .algorithmic_context import CONTEXT_SYSTEM
-            system_tokens = count(CONTEXT_SYSTEM)
-        else:
-            system_tokens = count(self.system)
+        n_passes = max(0, min(3, STAGES.index(until) - STAGES.index("visuals")))
         rows = []
-        for pdf, pid, st, selection in approved:
-            docs = self._documents(st, st["paragraphs"], selection)
-            approved_assets = set(selection["approved_visuals"])
-            images = 0
-            if stop >= STAGES.index("visuals"):
-                if self.cfg.parser == "docling":
-                    if self.cfg.table_vision != "never":
-                        images += sum(1 for t in st.get("tables", []) if t.get("paragraph_id") in approved_assets
-                                      and t.get("crop") and (self.cfg.table_vision == "always"
-                                      or (self.cfg.table_vision == "fallback" and t.get("needs_vision"))))
-                    if self.cfg.figure_vision:
-                        images += sum(1 for f in st.get("figures", []) if f.get("paragraph_id") in approved_assets and f.get("crop"))
-                elif self.cfg.table_vision != "never":
-                    images = len({p["page"] for p in st["paragraphs"] if p["id"] in approved_assets
-                                  and (p["kind"] == "table" or p.get("caption_of", "").startswith("table"))})
-            registry_tokens = 0
-            registry_tokens_by_chunk = []
-            algorithmic_inputs_by_chunk = []
-            if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic":
-                from .algorithmic_extraction import build_algorithmic_registry
-                from .algorithmic_context import planned_context_inputs
-                c = StageStore(self.cfg.outputs_dir, pid).load("pre_llm_candidates")
-                if c is None:
-                    raise ValueError("Missing pre_llm_candidates stage for algorithmic costing")
-                r = build_algorithmic_registry(st, c, selection, self.ontology_resolver)
-                plans = planned_context_inputs(r, st, docs)
-                algorithmic_inputs_by_chunk = [{
-                    'source3a_tokens': count(p['source3a']),
-                    'task3a_tokens': count(p['task3a']),
-                    'source3b_tokens': count(p['source3b']) if p['run3b'] else 0,
-                    'task3b_tokens': count(p['task3b']) if p['run3b'] else 0,
-                    'run3b': p['run3b'],
-                } for p in plans]
-                registry_tokens_by_chunk = [p['task3a_tokens'] for p in algorithmic_inputs_by_chunk]
-                registry_tokens = sum(registry_tokens_by_chunk)
-            rows.append({"paper_id": pid, "doc_tokens": [count(d["text"]) for d in docs] if passes else [],
-                         "registry_tokens": registry_tokens,
-                         "registry_tokens_by_chunk": registry_tokens_by_chunk,
-                         "algorithmic_inputs_by_chunk": algorithmic_inputs_by_chunk,
-                         "images": images, "saved": self._pass_saved(pid, st, passes, selection)})
+        for pdf in papers or self.papers():
+            r = self.run_paper(pdf, until="structure")   # parsing only: free
+            st = r["structure"]
+            docs = X.build_documents(st, st["title"], self.cfg.skip_sections, self.cfg.max_chars_per_call)
+            rows.append({"paper_id": r["paper_id"], "images": self._images(st, until),
+                         "doc_tokens": [count(d["text"]) for d in docs] if n_passes else [],
+                         "saved": self._passes_saved(r["paper_id"], st, n_passes)})
+        system_tokens = count(self.system)
         outputs = cost.output_range(cost.observed_outputs(self.cfg.cache_dir, self.cfg.model))
-        result = cost.estimate(self.cfg.model, system_tokens, rows, outputs,
-                               passes, mode=getattr(self.cfg, "extraction_mode", "four_pass"))
-        if (getattr(self.cfg, 'extraction_mode', 'four_pass') == 'algorithmic'
-                and getattr(self.cfg, 'allow_semantic_escalation', False)):
-            from .semantic_escalation import plan_semantic_escalation
-            possible = 0.0
-            for row, (pdf, pid, st, selection) in zip(result['rows'], approved):
-                candidate = StageStore(self.cfg.outputs_dir, pid).load('pre_llm_candidates')
-                reg = build_algorithmic_registry(st, candidate, selection, self.ontology_resolver)
-                plan = plan_semantic_escalation(reg, st, self.cfg)
-                high = min(self.cfg.semantic_escalation_max_usd,
-                           plan.get('cost_upper_usd', 0.0)) if plan.get('will_call') else 0.0
-                row['escalation_potential_high_usd'] = high
-                row['high_usd'] += high
-                possible += high
-            result['high_usd'] += possible
-            result['escalation_potential_high_usd'] = possible
+        result = cost.estimate(self.cfg.model, system_tokens, rows, outputs, n_passes)
         result["text"] = cost.summary_text(self.cfg.model, system_tokens, count.exact, outputs, result)
         if show:
             print(result["text"], flush=True)
         return result
 
+    def _passes_saved(self, pid, st, n_passes) -> bool:
+        """True when the visuals and Claude passes are already saved for exactly these inputs (so they're free)."""
+        store = StageStore(self.cfg.outputs_dir, pid)
+        vis = store.load("visuals", sha256_json({"v": PIPELINE_VERSION, "stage": "visuals",
+                                                 **self._visual_inputs(st.get("_fingerprint"))}))
+        if not vis:
+            return False
+        llm_fp, up = self._llm_inputs(st, vis)[2], None
+        for name in PASSES[:n_passes]:
+            up = sha256_json({"v": PIPELINE_VERSION, "stage": name, **llm_fp, **({"up": up} if up else {})})
+            if store.load(name, up) is None:
+                return False
+        return True
+
     def check_schemas(self, until="resolve", show=True) -> dict:
-        """Confirm the API accepts every output schema the stages up to `until` will send (a few tokens each;
-        a schema that passed before is remembered). Raises SchemaTooComplex naming any refused schema."""
-        stop = STAGES.index(until)
+        """Ask the API once whether it accepts each output schema (a few tokens; remembered afterwards)."""
+        last = STAGES.index(until)
         names = []
-        if stop >= STAGES.index("visuals"):
-            if self.cfg.table_vision != "never":
-                names.append("page_tables")
-            if self.cfg.figure_vision:
-                names.append("figure_description")
-        names += [n for n, s in (("samples_processes", "pass1"), ("measurements", "pass2"), ("relations", "pass3"),
-                                 ("applications_comparisons", "pass3")) if stop >= STAGES.index(s)]
-        if self.cfg.extraction_mode == "algorithmic":
-            from .algorithmic_context import CONTEXT_SCHEMAS
-            chosen = {n: self.schemas[n] for n in names if n in ("page_tables", "figure_description")}
-            if stop >= STAGES.index("pass3"):
-                chosen.update(CONTEXT_SCHEMAS)
-        else:
-            chosen = {n: self.schemas[n] for n in names}
-        status = self.llm.check_schemas(chosen)
+        if last >= STAGES.index("visuals"):
+            names += ["page_tables"] if self.cfg.table_vision != "never" else []
+            names += ["figure_description"] if self.cfg.figure_vision else []
+        names += [n for n, s in (("samples_processes", "pass1"), ("measurements", "pass2"),
+                                 ("relations", "pass3"), ("applications_comparisons", "pass3"))
+                  if last >= STAGES.index(s)]
+        status = self.llm.check_schemas({n: self.schemas[n] for n in names})
         if show and status:
             print("Output schemas:", ", ".join(f"{k} {v}" for k, v in status.items()), flush=True)
         return status
 
+    # -- many papers -------------------------------------------------------------
     def run_all(self, until="resolve", force=(), papers=None, stop_on_error=False, max_cost_usd=None) -> dict:
-        """Run the stages for each paper. Before the first Claude call, the cost estimate is printed;
-        with max_cost_usd (argument or Config), the run stops if the high estimate is above it."""
-        results, errors = {}, {}
+        """Run every paper. Before any Claude call, print the cost estimate and stop if it is above max_cost_usd."""
         self.update_checksums()
         if STAGES.index(until) >= STAGES.index("visuals"):
-            from .cost import CostLimitExceeded
-            # Resolve source-selection manifests without constructing an LLM
-            # client or contacting any token-counting API. Only after source selection
-            # should schema checks/cost estimation reach model infrastructure.
             est = self.estimate_cost(papers, until)
             self.check_schemas(until)
             limit = max_cost_usd if max_cost_usd is not None else self.cfg.max_cost_usd
             if limit is not None and est["high_usd"] > limit:
-                raise CostLimitExceeded(f"High estimate ${est['high_usd']:.2f} is above max_cost_usd=${limit:.2f}. "
-                                        "Raise the limit or run fewer papers.")
+                raise cost.CostLimitExceeded(f"High estimate ${est['high_usd']:.2f} is above max_cost_usd="
+                                             f"${limit:.2f}. Raise the limit or run fewer papers.")
+        results, errors = {}, {}
         for pdf in papers or self.papers():
             print(f"[{pdf.name}]", flush=True)
             try:
@@ -788,44 +354,54 @@ class Pipeline:
                     raise
         return {"results": results, "errors": errors}
 
-    # ------------------------------------------------------------------
+    def link_materials(self, results: dict, force: bool = False) -> dict:
+        """Run only the Materials Project linking on papers that already have a saved `resolve` result."""
+        for pid, r in results.items():
+            if not r.get("resolve") or not r.get("structure"):
+                continue
+            store = StageStore(self.cfg.outputs_dir, pid)
+            fp = sha256_json({"v": PIPELINE_VERSION, "stage": "materials_link",
+                              "up": r["resolve"].get("_fingerprint"), "mp": self.mp_lookup.fingerprint()})
+            saved = None if force else store.load("materials_link", fp)
+            r["materials_link"] = saved if saved is not None else store.save(
+                "materials_link", link_paper(r["resolve"], r["structure"], self.mp_lookup), fp)
+        return results
+
     def export(self, results: dict, out_dir: Path | None = None, prune_classes=True) -> dict:
-        """Write data/graph/: nodes.jsonl, relationships.jsonl, graph.ttl, review_queue.csv,
-        ontology_gaps.csv, run_manifest.json."""
+        """Write the graph files to data/graph/ (confident items) and data/graph/candidates/ (all items)."""
         out_dir = Path(out_dir or self.cfg.graph_dir)
         resolved = {pid: r["resolve"] for pid, r in results.items() if "resolve" in r}
-        def graph_for(statuses, destination):
+        links = {pid: r["materials_link"] for pid, r in results.items() if r.get("materials_link")}
+
+        def write_graph(statuses, folder):
             gb = GraphBuilder(self.profile, include_statuses=statuses)
             for pid, res in resolved.items():
-                gb.add_paper(pid, results[pid].get("meta", {}), res)
+                gb.add_paper(pid, results[pid].get("meta", {}), res, links=links.get(pid))
             if prune_classes:
                 gb.prune_unused_classes()
-            info = gb.write(destination)
-            info["rdf_triples"] = gb.write_turtle(destination / "graph.ttl")
+            info = gb.write(folder)
+            info["rdf_triples"] = gb.write_turtle(folder / "graph.ttl")
             return info
-        # The canonical graph contains only mechanically auto-accepted assertions.
-        # They remain unverified scientific facts; reviewed/provisional claims are segregated.
-        info = graph_for(("auto_accepted",), out_dir)
-        candidate_dir = out_dir / "candidates"
-        info["candidate_graph"] = graph_for(("auto_accepted", "needs_review"), candidate_dir)
-        info["review_queue_rows"] = write_review_queue(resolved, out_dir / "review_queue.csv")
+
+        info = write_graph(("auto_accepted",), out_dir)
+        info["candidate_graph"] = write_graph(("auto_accepted", "needs_review"), out_dir / "candidates")
+        info["review_queue_rows"] = write_review_queue(resolved, out_dir / "review_queue.csv", links=links)
+        if links:
+            info["materials_link_rows"] = write_links_csv(links, out_dir / "materials_links.csv")
         info["ontology_gap_rows"] = len(write_ontology_gaps(resolved, out_dir / "ontology_gaps.csv"))
         write_json(out_dir / "run_manifest.json", self.manifest())
         return info
 
 
 def load_results(outputs_dir: Path) -> dict:
-    """Reload saved stage outputs (e.g. in a fresh session) without running anything."""
-    res = {}
+    """Reload the saved stage results (e.g. in a new session) without running anything."""
+    results = {}
     for d in sorted(Path(outputs_dir).iterdir()):
-        if d.is_dir() and not d.name.startswith("_"):
-            r = {"paper_id": d.name}
-            for s in STAGES:
-                p = d / f"{s}.json"
-                if p.exists():
-                    r[s] = read_json(p)
-            if "ingest" in r and "structure" in r:
-                r["meta"] = {"title": r["structure"].get("title"), "pdf": r["ingest"]["source"]["pdf"],
-                             "sha256": r["ingest"]["source"]["sha256"]}
-            res[d.name] = r
-    return res
+        if not d.is_dir() or d.name.startswith("_"):
+            continue
+        r = {"paper_id": d.name, **{s: read_json(d / f"{s}.json") for s in STAGES if (d / f"{s}.json").exists()}}
+        if "ingest" in r and "structure" in r:
+            r["meta"] = {"title": r["structure"].get("title"), "pdf": r["ingest"]["source"]["pdf"],
+                         "sha256": r["ingest"]["source"]["sha256"]}
+        results[d.name] = r
+    return results

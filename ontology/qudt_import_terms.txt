@@ -1,0 +1,15 @@
+# QUDT quantity kinds to import (local name after http://qudt.org/vocab/quantitykind/).
+# Chosen because they appear in the extracted subset papers and the v11 slice lacks them.
+# Rerun scripts/import_qudt_terms.py after editing.
+LatticePlaneSpacing
+CoherenceLength
+UpperCriticalMagneticFluxDensity
+MeanFreePath
+NeelTemperature
+HallCoefficient
+ResidualResistivity
+DebyeTemperature
+LondonPenetrationDepth
+SuperconductorEnergyGap
+# SuperconductionTransitionTemperature is not imported: v11 already has "superconducting critical
+# temperature" (same concept); property-extension.ttl links the two instead.

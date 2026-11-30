@@ -5,7 +5,6 @@ axes, acronyms, and units remain candidates until independently checked.
 """
 from __future__ import annotations
 
-import hashlib
 import re
 from collections import defaultdict
 

@@ -15,23 +15,28 @@ import unicodedata
 
 from ..ontology_loader import Profile
 
-# Edit/extend: common spelling variants that should resolve to the same material key.
-MATERIAL_SYNONYMS = {
-    "c-si": "crystalline silicon", "crystalline si": "crystalline silicon", "monocrystalline silicon": "crystalline silicon",
-    "mono-si": "crystalline silicon", "mc-si": "multicrystalline silicon", "poly-si": "polycrystalline silicon",
-    "polysilicon": "polycrystalline silicon", "a-si:h": "hydrogenated amorphous silicon", "a-si": "amorphous silicon",
-    "si": "silicon", "sinx": "silicon nitride", "sinx:h": "silicon nitride", "si3n4": "silicon nitride",
-    "sio2": "silicon dioxide", "siox": "silicon oxide", "al2o3": "aluminium oxide", "alox": "aluminium oxide",
-    "aluminum oxide": "aluminium oxide", "ito": "indium tin oxide",
-}
-
-
 def material_key(name: str, formula: str | None = None) -> str:
+    """Key that decides which materials are the same across papers.
+
+    1. A real formula (checked by pymatgen) becomes its standard reduced form, keeping case:
+       Se3Bi2 = Bi2Se3, but Co (cobalt) != CO. Element names known to pymatgen also count
+       ("Nickel" = Ni).
+    2. Anything else falls back to the cleaned-up, lowercased name or formula text.
+    """
+    if formula and formula.strip().lower() in ("null", "none", "n/a"):
+        formula = None          # a placeholder, not a formula: never merge materials on it
+    try:
+        from .materials_link import normalize_formula
+        checked = normalize_formula(formula, name)
+        if checked["status"] == "ok":
+            return "formula:" + checked["reduced_formula"]
+    except ImportError:            # pymatgen not installed: fall back to text matching
+        pass
     s = unicodedata.normalize("NFKC", (formula or name or "")).strip().casefold()
     s = re.sub(r"\s+", " ", s).replace("–", "-")
     s = re.sub(r"^(the|a|an)\s+", "", s)
     s = re.sub(r"\s*(wafers?|films?|layers?|substrates?|thin films?)$", "", s)
-    return MATERIAL_SYNONYMS.get(s, s)
+    return s
 
 
 def _value_key(m: dict):

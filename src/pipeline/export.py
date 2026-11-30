@@ -7,6 +7,7 @@ quotes (paragraph, page, quote, anchor result). Nothing is marked verified.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -18,8 +19,21 @@ INCLUDE_STATUSES = ("auto_accepted",)
 
 
 def _ev(it: dict) -> str:
-    return json.dumps([{k: a.get(k) for k in ("paragraph_id", "page", "quote", "anchor")}
-                       for a in it.get("evidence_anchors", [])], ensure_ascii=False)
+    """Evidence as readable text: 'p.3: "quote" | p.5: "quote"' (Neo4j can't store nested records)."""
+    return " | ".join(f'p.{a.get("page", "?")}: "{a.get("quote", "")}"' for a in it.get("evidence_anchors", []))
+
+
+def _named(label: str | None, value: str | None, limit: int = 60) -> str | None:
+    """A short readable node name such as 'lattice parameter a = 5.375(1) Å'.
+    Long names are cut at `limit` characters; the full text stays in the node's other fields."""
+    name = f"{label} = {value}" if label and value else label or value
+    return name if not name or len(name) <= limit else name[:limit - 1].rstrip() + "…"
+
+
+def _readable(records: list | None) -> list[str]:
+    """Conditions/settings as plain text, e.g. ['temperature = 50 K'], instead of a JSON string."""
+    return [_named(r.get("name") or r.get("symbol"), r.get("value_text"), limit=200) or "" for r in records or []
+            if isinstance(r, dict)]
 
 
 class GraphBuilder:
@@ -28,6 +42,7 @@ class GraphBuilder:
         self.include = set(include_statuses)
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
+        self._edge_index: dict[tuple, dict] = {}
         self._add_ontology()
 
     # -- primitives ------------------------------------------------------------
@@ -39,10 +54,21 @@ class GraphBuilder:
         return n
 
     def edge(self, src: str, typ: str, dst: str, **props):
-        if src in self.nodes and dst in self.nodes:
-            rel = self.profile.relations.get(typ.lower())
-            self.edges.append({"source": src, "type": typ.upper(), "target": dst,
-                               "ontology_property": rel.ontology_iri if rel else None, **props})
+        """Add an edge once per (source, type, target, paper); a repeat only adds its evidence."""
+        if src not in self.nodes or dst not in self.nodes:
+            return
+        key = (src, typ.upper(), dst, props.get("paper_id"))
+        old = self._edge_index.get(key)
+        if old is not None:
+            ev = props.get("evidence")
+            if ev and ev not in (old.get("evidence") or ""):
+                old["evidence"] = " | ".join(x for x in (old.get("evidence"), ev) if x)
+            return
+        rel = self.profile.relations.get(typ.lower())
+        e = {"source": src, "type": typ.upper(), "target": dst,
+             "ontology_property": rel.ontology_iri if rel else None, **props}
+        self._edge_index[key] = e
+        self.edges.append(e)
 
     def _add_ontology(self):
         o = self.profile.ontology
@@ -51,7 +77,7 @@ class GraphBuilder:
         for c in o.classes.values():
             for p in c.parents:
                 if p in self.nodes:
-                    self.edges.append({"source": c.iri, "type": "SUBCLASS_OF", "target": p})
+                    self.edge(c.iri, "SUBCLASS_OF", p)
 
     def _class_edge(self, nid, group, label, proposed=None):
         iri = self.profile.iri_for(group, label)
@@ -60,11 +86,41 @@ class GraphBuilder:
         elif label == OTHER:
             self.nodes[nid]["proposed_class"] = proposed
 
+    def _add_mp_link(self, gid: str, paper_id: str, link: dict, db_version: str | None):
+        """Materials Project data hangs off the Material node as COMPUTED reference data.
+
+        CORRESPONDS_TO is drawn only for an unambiguous link; otherwise the candidates are listed on
+        the Material node for review. MP entries are never merged into samples or measurements."""
+        m = self.nodes[gid]
+        if link.get("reduced_formula"):
+            m.setdefault("reduced_formula", link["reduced_formula"])
+        statuses = set(m.get("mp_link_status", [])) | {link["status"]}
+        m["mp_link_status"] = sorted(statuses)
+        if link["status"] != "linked":
+            cands = sorted(set(m.get("mp_candidates", [])) | {c["material_id"] for c in link.get("candidates", [])})
+            if cands:
+                m["mp_candidates"] = cands
+            return
+        entry = next(c for c in link["candidates"] if c["material_id"] == link["mp_id"])
+        nid = "MP:" + entry["material_id"]
+        self.node(nid, "MPEntry", name=entry["material_id"], mp_id=entry["material_id"],
+                  formula=entry.get("formula"), space_group=entry.get("space_group_symbol"),
+                  space_group_number=entry.get("space_group_number"), crystal_system=entry.get("crystal_system"),
+                  energy_above_hull_ev=entry.get("energy_above_hull_ev"), is_stable=entry.get("is_stable"),
+                  theoretical=entry.get("theoretical"), band_gap_ev=entry.get("band_gap_ev"),
+                  icsd_ids=entry.get("icsd_ids"), url=entry.get("url"), db_version=db_version,
+                  source="Materials Project", data_origin="computed")
+        self.edge(gid, "CORRESPONDS_TO", nid, paper_id=paper_id, match_basis=link.get("match_basis"),
+                  paper_space_groups=link.get("paper_space_groups") or None, db_version=db_version,
+                  status="automatic_unverified")
+
     # -- one paper --------------------------------------------------------------
-    def add_paper(self, paper_id: str, meta: dict, resolved: dict):
-        self.node(paper_id, "Paper", title=meta.get("title"), pdf=meta.get("pdf"), sha256=meta.get("sha256"))
+    def add_paper(self, paper_id: str, meta: dict, resolved: dict, links: dict | None = None):
+        self.node(paper_id, "Paper", name=meta.get("title") or meta.get("pdf"), title=meta.get("title"),
+                  pdf=meta.get("pdf"), sha256=meta.get("sha256"))
         items = [it for it in resolved["items"] if it["status"] in self.include]
         local = {}  # local ID -> graph node ID
+        mp_links = {r["local_id"]: r for r in (links or {}).get("links", [])}
 
         def base(it):
             d = it["data"]
@@ -76,12 +132,17 @@ class GraphBuilder:
         for it in items:
             d = it["data"]
             if it["kind"] == "material":
-                gid = global_material_id(self.profile, d["ontology_class"], d["name"], d.get("formula"))
+                link = mp_links.get(d.get("id"))
+                # A checked formula merges spelling variants across papers (Se3Bi2 = Bi2Se3).
+                key_formula = (link or {}).get("reduced_formula") or d.get("formula")
+                gid = global_material_id(self.profile, d["ontology_class"], d["name"], key_formula)
                 self.node(gid, "Material", name=d["name"], formula=d.get("formula"),
                           ontology_class=d["ontology_class"])
                 self.nodes[gid].setdefault("aliases", [])
                 self.nodes[gid]["aliases"] = sorted(set(self.nodes[gid]["aliases"]) | set(d.get("aliases", [])) | {d["name"]})
                 self._class_edge(gid, "material", d["ontology_class"], d.get("proposed_class_label"))
+                if link:
+                    self._add_mp_link(gid, paper_id, link, (links or {}).get("db_version"))
                 local[d["id"]] = gid
                 self.edge(gid, "MENTIONED_IN", paper_id, **base(it))
             elif it["kind"] == "sample":
@@ -102,7 +163,8 @@ class GraphBuilder:
                 self.edge(nid, "REPORTED_IN", paper_id)
             elif it["kind"] == "measurement":
                 nid = f"{paper_id}::{d['id']}"
-                self.node(nid, "Measurement", property=d["property_class"], technique=d["technique_class"],
+                self.node(nid, "Measurement", name=_named(d["property_name_in_text"], d.get("value_text")),
+                          property=d["property_class"], technique=d["technique_class"],
                           property_in_text=d["property_name_in_text"], technique_in_text=d["technique_name_in_text"],
                           value=d.get("value"), value_max=d.get("value_max"), value_text=d.get("value_text"),
                           unit=d.get("unit"), value_si=d.get("value_si"), unit_si=d.get("unit_si"),
@@ -110,8 +172,7 @@ class GraphBuilder:
                           attributed_reference=d.get('attributed_reference'),
                           cited_reference_ids=d.get('cited_reference_ids'),
                           polarity=d.get("polarity"), source_location=d.get("source_location"),
-                          conditions=json.dumps(d.get("conditions", []), ensure_ascii=False),
-                          settings=json.dumps(d.get("settings", []), ensure_ascii=False),
+                          conditions=_readable(d.get("conditions")), settings=_readable(d.get("settings")),
                           instrument=d.get("instrument"), merged_ids=it.get("merged_ids"),
                           proposed_property=d.get("proposed_property_label"),
                           proposed_technique=d.get("proposed_technique_label"), **base(it))
@@ -146,24 +207,14 @@ class GraphBuilder:
                 self.edge(nid, "REPORTED_IN", paper_id)
             elif it["kind"] == "comparison":
                 nid = f"{paper_id}::{d['id']}"
-                self.node(nid, "Comparison", property_in_text=d.get("property_name"),
+                self.node(nid, "Comparison",
+                          name=_named(d.get("property_name"), " ".join(x for x in (d.get("trend"), d.get("target_value_text")) if x)),
+                          property_in_text=d.get("property_name"),
                           baseline_value_text=d.get("baseline_value_text"),
-                          target_value_text=d.get("target_value_text"),
-                          conditions=json.dumps(d.get("conditions", []), ensure_ascii=False),
+                          target_value_text=d.get("target_value_text"), conditions=_readable(d.get("conditions")),
                           trend=d.get("trend"), causal_status=d.get("causal_status"), **base(it))
                 local[d["id"]] = nid
                 self.edge(nid, "REPORTED_IN", paper_id)
-            elif it["kind"] == "context_relation_candidate":
-                # Unresolved contextual statements live only in the candidate
-                # graph; they are not fabricated ontology predicate assertions.
-                nid = f"{paper_id}::{d['id']}"
-                self.node(nid, "UnresolvedRelation", subject_text=d.get('subject_text'),
-                          object_text=d.get('object_text'), relation_phrase=d.get('relation_phrase'),
-                          review_reason='unresolved_ontology_predicate_or_endpoints',
-                          **base(it))
-                local[d['id']] = nid
-                self.edge(nid, "CANDIDATE_REPORTED_IN", paper_id,
-                          paper_id=paper_id, status='needs_review', evidence=_ev(it))
             elif it["kind"] == "entity":
                 nid = f"{paper_id}::{d['id']}"
                 self.node(nid, "Entity", name=d["name"], aliases=d.get("aliases"),
@@ -183,7 +234,8 @@ class GraphBuilder:
             if it["kind"] == "parameter" and it.get("parent_id") in local:
                 d = it["data"]
                 nid = f"{paper_id}::{d['id']}"
-                self.node(nid, "Parameter", name=d["name_in_text"], attribute=d["attribute_class"],
+                self.node(nid, "Parameter", name=_named(d["name_in_text"], d.get("value_text")),
+                          name_in_text=d["name_in_text"], attribute=d["attribute_class"],
                           value=d.get("value"), value_max=d.get("value_max"), value_text=d.get("value_text"),
                           unit=d.get("unit"), value_si=d.get("value_si"), unit_si=d.get("unit_si"), **base(it))
                 self._class_edge(nid, "process_attribute", d["attribute_class"], d.get("proposed_class_label"))
@@ -191,6 +243,8 @@ class GraphBuilder:
                 self.edge(local[it["parent_id"]], "HAS_PARAMETER", nid, paper_id=paper_id)
 
         # structural edges from passes 1-2
+        sample_materials = {it["data"]["id"]: set(it["data"].get("material_ids", []))
+                            for it in items if it["kind"] == "sample"}
         for it in items:
             d, k = it["data"], it["kind"]
             me = local.get(d.get("id"))
@@ -224,8 +278,12 @@ class GraphBuilder:
                 for x in d.get("sample_ids", []):
                     if x in local:
                         self.edge(me, "MEASURED_ON", local[x], **prov)
+                # A direct link to the material only when no measured sample already gives it
+                # (Measurement -MEASURED_ON-> Sample -COMPOSED_OF-> Material).
+                via_sample = set().union(*(sample_materials.get(s, set()) for s in d.get("sample_ids", [])
+                                           if s in local)) if d.get("sample_ids") else set()
                 for x in d.get("material_ids", []):
-                    if x in local:
+                    if x in local and x not in via_sample:
                         self.edge(me, "OF_MATERIAL", local[x], **prov)
                 t = self.profile.iri_for("technique", d["technique_class"])
                 p = self.profile.iri_for("property", d["property_class"])
@@ -287,8 +345,11 @@ class GraphBuilder:
                 rec = {"type": "node", "id": n["id"], "labels": ["KGNode", n["label"]], "properties": p}
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         with open(out_dir / "relationships.jsonl", "w", encoding="utf-8") as f:
-            for i, e in enumerate(self.edges):
-                rec = {"type": "relationship", "id": f"e{i}", "label": e["type"],
+            for e in self.edges:
+                # Stable id from the edge itself, so reloading updates edges instead of duplicating them.
+                eid = hashlib.sha1("|".join(str(e.get(k)) for k in ("source", "type", "target", "paper_id"))
+                                   .encode("utf-8")).hexdigest()[:20]
+                rec = {"type": "relationship", "id": eid, "label": e["type"],
                        "start": {"id": e["source"], "labels": ["KGNode", self.nodes[e["source"]]["label"]]},
                        "end": {"id": e["target"], "labels": ["KGNode", self.nodes[e["target"]]["label"]]},
                        "properties": props(e, drop=("source", "target", "type"))}
@@ -320,6 +381,14 @@ class GraphBuilder:
             for k in ("value_text", "unit", "unit_si", "data_origin", "status", "paper_id", "evidence", "proposed_class", "property_in_text", "name", "application_status", "causal_status", "baseline_value_text", "target_value_text", "proposed_parent_iri", "review_reason"):
                 if n.get(k):
                     g.add((s, KG[k], Literal(n[k])))
+            for k in ("mp_id", "formula", "reduced_formula", "space_group", "crystal_system", "db_version", "source"):
+                if n.get(k):
+                    g.add((s, KG[k], Literal(n[k])))
+            for k in ("energy_above_hull_ev", "band_gap_ev"):
+                if isinstance(n.get(k), (int, float)):
+                    g.add((s, KG[k], Literal(n[k], datatype=XSD.double)))
+            if n["label"] == "MPEntry" and n.get("url"):
+                g.add((s, RDFS.seeAlso, URIRef(n["url"])))
         for e in self.edges:
             s, o = ref(e["source"]), ref(e["target"])
             if e["type"] == "INSTANCE_OF":
@@ -350,8 +419,21 @@ class GraphBuilder:
         return len(g)
 
 
-def write_review_queue(resolved_by_paper: dict, path: Path):
+def write_review_queue(resolved_by_paper: dict, path: Path, links: dict | None = None):
     rows = []
+    for pid, res in (links or {}).items():
+        for r in res.get("links", []):
+            if not r.get("requires_review"):
+                continue
+            cands = ", ".join(f"{c['material_id']} ({c['space_group_symbol']})" for c in r.get("candidates", [])[:6])
+            rows.append({
+                "paper_id": pid, "kind": "mp_link", "id": r["local_id"], "status": r["status"],
+                "summary": f"{r.get('name')} [{r.get('reduced_formula') or r.get('formula')}]"
+                           + (f" -> candidates: {cands}" if cands else ""),
+                "issues": r.get("reason") or "", "confidence": None,
+                "page": None, "quote": None, "anchor": None,
+                "reviewer_decision": "", "reviewer_comment": "",
+            })
     for pid, res in resolved_by_paper.items():
         for it in res["items"]:
             if it["status"] == "auto_accepted":

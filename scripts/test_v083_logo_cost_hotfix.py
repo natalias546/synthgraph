@@ -7,16 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-import tempfile
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.pipeline.evidence_context import enrich_structure
-from src.pipeline.pre_llm_review import (new_review, reviewed_selection,
-                                         transmission_tables, make_candidates)
-from src.pipeline.runner import Pipeline
-from scripts.test_optional_preflight import fixture
 
 
 def test_logo_filter():
@@ -62,43 +56,5 @@ def test_logo_filter():
     print('PASS: Springer-like logo with misattached Fig. 6 caption filtered; true plot/caption preserved')
 
 
-def test_package_cost():
-    structure, candidates, resolver = fixture()
-    selection = reviewed_selection(structure, candidates, new_review(structure, candidates), resolver)
-    preflight = transmission_tables(structure, selection, 120_000)
-    docs = preflight['packets_raw']
-    assert docs
-    package = {'paper_id': 'paper-offline', 'structure': structure,
-               'selection': selection, 'documents': docs}
-    with tempfile.TemporaryDirectory() as tmp:
-        # Bypass constructor's unrelated Docling/schema setup; test the actual
-        # Pipeline public method with a no-network TokenCounter fallback.
-        pl = object.__new__(Pipeline)
-        pl.cfg = SimpleNamespace(model='claude-sonnet-5-5', cache_dir=Path(tmp),
-                                 parser='docling', table_vision='never',
-                                 figure_vision=False, max_chars_per_call=120_000)
-        pl.__dict__['llm'] = SimpleNamespace(client=None)
-        pl.__dict__['system'] = 'SYSTEM CONTENT'
-        result = pl.estimate_cost_from_preflight(package, show=False)
-        assert result['source'] == 'preflight_package'
-        assert result['packet_count'] == len(docs)
-        assert result['rows'][0]['doc_tokens']
-        assert result['rows'][0]['saved'] is False
-        assert result['calls'] == len(docs)*4
-        assert result['high_usd'] >= result['low_usd'] > 0
-        assert 'EXACT preflight preview packets' in result['text']
-        # A stale or edited notebook packet cannot silently yield a different
-        # price from the evidence currently selected for extraction.
-        stale = {**package, 'documents': [{**docs[0], 'text': 'MODIFIED'}]}
-        try:
-            pl.estimate_cost_from_preflight(stale, show=False)
-        except ValueError as exc:
-            assert 'rerun the transmission preview' in str(exc)
-        else:
-            raise AssertionError('Modified packet unexpectedly accepted')
-    print('PASS: cost estimate uses exact preflight packets, ignores saved-pass short circuit, rejects stale text')
-
-
 if __name__ == '__main__':
     test_logo_filter()
-    test_package_cost()

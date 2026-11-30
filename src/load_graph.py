@@ -101,10 +101,14 @@ def load_jsonl(driver, nodes_file: Path, rels_file: Path | None = None, *, sourc
                             rows=rows[i:i + batch])
         missing = 0
         for typ, rows in by_type.items():
+            # The class hierarchy is shared with src.ontology_loader, which writes SUBCLASS_OF without a key:
+            # merge on the pair so each subclass link exists once, however often the graph is reloaded.
+            merge = (f"MERGE (a)-[e:{_q(typ)}]->(b)" if typ == "SUBCLASS_OF"
+                     else f"MERGE (a)-[e:{_q(typ)} {{edge_key: r.k}}]->(b)")
             for i in range(0, len(rows), batch):
                 res = session.run(
                     f"UNWIND $rows AS r MATCH (a:KGNode {{kg_key: r.s}}), (b:KGNode {{kg_key: r.t}}) "
-                    f"MERGE (a)-[e:{_q(typ)} {{edge_key: r.k}}]->(b) SET e += r.props RETURN count(e) AS c",
+                    f"{merge} SET e += r.props RETURN count(e) AS c",
                     rows=rows[i:i + batch]).single()
                 missing += len(rows[i:i + batch]) - (res["c"] if res else 0)
     return {"nodes": len(nodes), "relationships": len(rels), "relationships_with_missing_endpoint": missing}

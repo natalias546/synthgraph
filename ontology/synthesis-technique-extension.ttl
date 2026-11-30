@@ -1,0 +1,72 @@
+@prefix matsci: <https://w3id.org/matsci/ontology/> .
+@prefix fdm: <https://w3id.org/matsci/feder-derived/materials/> .
+@prefix ev: <https://w3id.org/matsci/ontology/evidence/> .
+@prefix pmd: <https://w3id.org/pmd/co/> .
+@prefix obo: <http://purl.obolibrary.org/obo/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# Hand-written local additions that go with the generated chmo-import.ttl.
+# CHMO terms themselves (labels, definitions, synonyms, parents) come ONLY from chmo-import.ttl.
+# This file holds just three things:
+#   1. one link for a CHMO branch whose public parent is retired,
+#   2. terms CHMO does not have (searched on EBI OLS, 2026-11-29), each under a public or v11 parent,
+#   3. extra wordings seen in the extracted subset papers, as skos:altLabel.
+# Built together with chmo-import.ttl by scripts/build_synthesis_technique_owl.py.
+
+# ---------------------------------------------------------------- 1. link for a retired parent
+# CHMO's "synthesis method" sits under OBI "material processing", which OBI has made obsolete.
+obo:CHMO_0001301 rdfs:subClassOf matsci:SynthesisProcess .
+
+# ---------------------------------------------------------------- 2. terms CHMO does not have
+matsci:FluxGrowth a owl:Class ; rdfs:label "flux growth"@en ;
+  rdfs:subClassOf obo:CHMO_0002224 ;                       # CHMO "crystal growth method"
+  skos:definition "Crystal growth from a solution in a molten solvent (the flux), which may be one of the constituents (self-flux)."@en ;
+  skos:altLabel "flux method"@en , "flux crystal growth"@en , "self-flux growth"@en , "self-flux method"@en ,
+    "Sn-flux growth"@en , "Bi-flux growth"@en , "Pb-flux growth"@en , "Al-flux growth"@en , "molten flux growth"@en .
+
+matsci:Quenching a owl:Class ; rdfs:label "quenching"@en ;
+  rdfs:subClassOf pmd:PMD_0000779 ;                        # v11 "heat treatment"
+  skos:definition "Heat treatment step in which a hot specimen is cooled rapidly (in air, water, oil or ice water)."@en ;
+  skos:altLabel "air quenching"@en , "water quenching"@en , "ice-water quenching"@en .
+
+matsci:DensityFunctionalTheoryCalculation a owl:Class ; rdfs:label "density functional theory calculation"@en ;
+  rdfs:subClassOf pmd:PMD_0000933 ;                        # v11 "Simulation"
+  skos:altLabel "DFT calculation"@en , "DFT calculations"@en , "first-principles calculation"@en .
+
+matsci:MagneticSusceptibilityMeasurement a owl:Class ; rdfs:label "magnetic susceptibility measurement"@en ;
+  rdfs:subClassOf obo:CHMO_0000924 ;                       # CHMO "magnetometry"
+  skos:altLabel "magnetization measurement"@en , "DC magnetic susceptibility measurement"@en ,
+    "AC magnetic susceptibility measurement"@en .
+
+matsci:ElectricalResistivityMeasurement a owl:Class ; rdfs:label "electrical resistivity measurement"@en ;
+  rdfs:subClassOf fdm:MaterialCharacterizationTechnique ;  # v11
+  skos:altLabel "four-probe resistivity measurement"@en , "four-probe resistance measurement"@en ,
+    "resistivity measurement"@en , "electrical transport measurement"@en , "four-probe measurement"@en .
+
+matsci:MagnetotransportMeasurement a owl:Class ; rdfs:label "magnetotransport measurement"@en ;
+  rdfs:subClassOf fdm:MaterialCharacterizationTechnique ;  # v11
+  skos:altLabel "magnetoresistance measurement"@en , "magnetoconductivity measurement"@en ,
+    "magneto-transport measurement"@en .
+
+matsci:HallEffectMeasurement a owl:Class ; rdfs:label "Hall effect measurement"@en ;
+  rdfs:subClassOf fdm:MaterialCharacterizationTechnique ;  # v11
+  skos:altLabel "Hall measurement"@en , "Hall resistivity measurement"@en .
+
+# ---------------------------------------------------------------- 3. paper wordings for CHMO terms
+obo:CHMO_0002652 skos:altLabel "iodine-assisted chemical vapour transport"@en , "iodine-assisted chemical vapor transport"@en .
+obo:CHMO_0001458 skos:altLabel "solvothermal treatment"@en .
+obo:CHMO_0000158 skos:altLabel "powder XRD"@en .
+obo:CHMO_0000758 skos:altLabel "synchrotron powder X-ray diffraction"@en , "synchrotron powder XRD"@en .
+obo:CHMO_0000142 skos:altLabel "microcrystal electron diffraction"@en .
+obo:CHMO_0000132 skos:altLabel "scanning tunneling microscopy"@en .
+obo:CHMO_0000730 skos:altLabel "high-angle annular dark-field scanning transmission electron microscopy"@en , "HAADF-STEM"@en .
+obo:CHMO_0000388 skos:altLabel "angle-resolved photoemission spectroscopy"@en , "ARPES"@en .
+obo:CHMO_0000309 skos:altLabel "energy-dispersive X-ray spectroscopy"@en , "EDX"@en , "EDS"@en .
+obo:CHMO_0000292 skos:altLabel "UV-visible spectroscopy"@en , "UV-visible absorption spectroscopy"@en .
+obo:CHMO_0000690 skos:altLabel "thermogravimetric analysis"@en .
+obo:CHMO_0000028 skos:altLabel "linear sweep voltammetry"@en .
+obo:CHMO_0000005 skos:altLabel "chronoamperometry"@en .
+obo:CHMO_0000926 skos:altLabel "SQUID magnetometry"@en .
+ev:RietveldRefinementMethod skos:altLabel "Rietveld refinement of X-ray diffraction"@en , "Rietveld refinement of powder XRD"@en .

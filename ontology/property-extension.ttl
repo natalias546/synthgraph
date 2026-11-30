@@ -1,0 +1,71 @@
+@prefix matsci: <https://w3id.org/matsci/ontology/> .
+@prefix fdm: <https://w3id.org/matsci/feder-derived/materials/> .
+@prefix ev: <https://w3id.org/matsci/ontology/evidence/> .
+@prefix pmd: <https://w3id.org/pmd/co/> .
+@prefix qk: <http://qudt.org/vocab/quantitykind/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# Hand-written property additions that go with the generated qudt-import.ttl.
+# QUDT terms themselves (labels, definitions, parents) come ONLY from qudt-import.ttl. This file holds:
+#   1. a link from an existing v11 class to the QUDT kind for the same concept,
+#   2. properties neither QUDT nor the EBI ontologies define (checked 2026-11-29), under v11 parents,
+#   3. extra wordings seen in the extracted subset papers, as skos:altLabel.
+# Built by scripts/build_synthesis_technique_owl.py together with the other extension files.
+
+# ---------------------------------------------------------------- 1. same concept already in v11
+fdm:SuperconductingCriticalTemperature skos:exactMatch qk:SuperconductionTransitionTemperature ;
+  skos:altLabel "superconducting transition temperature"@en , "superconducting transition"@en .
+
+# ---------------------------------------------------------------- 2. properties no public source has
+matsci:PhaseCoherenceLength a owl:Class ; rdfs:label "phase coherence length"@en ;
+  rdfs:subClassOf ev:ElectricalTransportDerivedQuantity ;
+  skos:definition "Length over which charge carriers keep phase coherence, typically obtained by fitting weak (anti)localization magnetoconductance (e.g. with the HLN model)."@en ;
+  skos:altLabel "dephasing length"@en , "phase-coherence length"@en .
+
+matsci:HLNPrefactor a owl:Class ; rdfs:label "HLN prefactor"@en ;
+  rdfs:subClassOf ev:ElectricalTransportDerivedQuantity ;
+  skos:definition "The dimensionless prefactor alpha of the Hikami-Larkin-Nagaoka fit to weak-antilocalization magnetoconductance; about -0.5 per independent coherent transport channel."@en ;
+  skos:altLabel "HLN pre-factor"@en , "Hikami-Larkin-Nagaoka prefactor"@en .
+
+matsci:ChemicalShift a owl:Class ; rdfs:label "chemical shift"@en ;
+  rdfs:subClassOf fdm:MaterialProperty ;
+  skos:definition "Resonance frequency of a nucleus relative to a reference compound in NMR spectroscopy, usually in ppm."@en ;
+  skos:altLabel "NMR chemical shift"@en .
+
+matsci:Overpotential a owl:Class ; rdfs:label "overpotential"@en ;
+  rdfs:subClassOf pmd:PMD_0000619 ;
+  skos:definition "Extra electrode potential beyond the thermodynamic value needed to drive an electrochemical reaction at a given current density."@en ;
+  skos:altLabel "electrochemical overpotential"@en , "OER overpotential"@en .
+
+matsci:TafelSlope a owl:Class ; rdfs:label "Tafel slope"@en ;
+  rdfs:subClassOf fdm:ElectricalProperty ;
+  skos:definition "Change in overpotential per decade of current density in the Tafel region of an electrochemical reaction."@en .
+
+matsci:CrystalliteSize a owl:Class ; rdfs:label "crystallite size"@en ;
+  rdfs:subClassOf pmd:PMD_0040001 ;
+  skos:definition "Size of coherently diffracting crystalline domains, typically estimated from diffraction peak broadening."@en .
+
+matsci:BindingEnergy a owl:Class ; rdfs:label "binding energy"@en ;
+  rdfs:subClassOf pmd:PMD_0020142 ;
+  skos:definition "Energy of an electron level relative to the Fermi level or vacuum level, as measured in photoelectron spectroscopy."@en ;
+  skos:altLabel "core-level binding energy"@en , "electron binding energy"@en .
+
+matsci:RamanShift a owl:Class ; rdfs:label "Raman shift"@en ;
+  rdfs:subClassOf fdm:MaterialProperty ;
+  skos:definition "Energy difference between incident and Raman-scattered light, usually given in cm-1; the position of a Raman peak."@en ;
+  skos:altLabel "Raman peak position"@en , "Raman mode frequency"@en .
+
+matsci:SpinPolarization a owl:Class ; rdfs:label "spin polarization"@en ;
+  rdfs:subClassOf fdm:MagneticProperty ;
+  skos:definition "Degree to which electron spins are aligned in one direction, e.g. in transmitted or emitted electrons."@en .
+
+# ---------------------------------------------------------------- 3. paper wordings for QUDT terms
+qk:LatticePlaneSpacing skos:altLabel "interplanar spacing"@en , "d-spacing"@en , "lattice spacing"@en .
+qk:CoherenceLength skos:altLabel "superconducting coherence length"@en .
+qk:UpperCriticalMagneticFluxDensity skos:altLabel "upper critical field"@en , "upper critical magnetic field"@en .
+qk:MeanFreePath skos:altLabel "electron mean free path"@en .
+qk:NeelTemperature skos:altLabel "Néel temperature"@en .
+qk:SuperconductorEnergyGap skos:altLabel "superconducting gap"@en , "superconducting energy gap"@en .
+qk:LondonPenetrationDepth skos:altLabel "penetration depth"@en , "magnetic penetration depth"@en .

@@ -4,7 +4,7 @@ Only existing named-class direct rdfs:subClassOf axioms are replaced. Other trip
 and source formatting remain intact. New axioms are added from a small RDFLib graph.
 """
 from __future__ import annotations
-import argparse, collections, hashlib, json, re
+import argparse, hashlib, json, re
 from pathlib import Path
 from lxml import etree
 from rdflib import Graph, Namespace, RDF, RDFS, OWL, SKOS, XSD, Literal, URIRef

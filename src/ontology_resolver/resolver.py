@@ -22,19 +22,9 @@ from typing import Any
 
 from ..ontology_loader import OTHER, Profile
 
-RESOLVER_VERSION = "1.2.0"
+RESOLVER_VERSION = "1.3.0"   # 1.3: also tries the item's generic type (type_term), brackets removed
 # Reviewed lexical *predicate* cues, not OWL class assignments or a semantic
 # similarity model. Unknown phrases remain reviewable, never asserted.
-RELATION_PHRASE_ALIASES = {
-    "is part of": "part_of", "part of": "part_of",
-    "composed of": "composed_of", "consists of": "composed_of",
-    "made of": "composed_of", "is made of": "composed_of",
-    "intended for": "intended_for", "developed for": "intended_for",
-    "affects": "influences", "influences": "influences",
-    "derived from": "derived_from", "prepared from": "derived_from",
-    "compared with": "compared_with", "compared to": "compared_with",
-    "in comparison with": "compared_with", "consistent with": "compared_with",
-}
 ALIAS_PATH = Path(__file__).with_name("scientific_aliases.json")
 
 
@@ -44,6 +34,17 @@ def normalize(text: str | None) -> str:
     text = re.sub(r"[‐‑‒–—−_-]+", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
+
+
+def generic_type(text: str | None) -> str | None:
+    """The generic type without bracketed extras: 'elemental substance (precursor)' -> 'elemental substance'.
+
+    Claude's type_term often adds a note in brackets; the core phrase is what an ontology label
+    would be. Returns None when nothing is left.
+    """
+    s = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", " ", str(text or ""))
+    s = re.sub(r"\s+", " ", s).strip(" ,;:")
+    return s or None
 
 
 def _tokens(s: str) -> set[str]:
@@ -95,6 +96,10 @@ class OntologyResolver:
             group, alias = a["group"], normalize(a["alias"])
             target = a.get("target_iri")
             e = self.by_iri.get((group, target))
+            if e is None and a.get("requires_extension"):
+                # Alias for a term from an optional ontology extension that this OWL file doesn't
+                # include (e.g. the CHMO import); skip it rather than fail. Untagged aliases stay strict.
+                continue
             if e is None:
                 raise ValueError(f"Approved ontology alias {alias!r} targets missing/inactive IRI {target!r}")
             self.aliases[group, alias].append(e)
@@ -153,13 +158,20 @@ class OntologyResolver:
 
     def resolve(self, term: str, group: str, context: str = "",
                 selected_label: str | None = None, selected_iri: str | None = None,
-                proposed_label: str | None = None) -> dict[str, Any]:
-        """Resolve only unique exact labels/approved aliases. Other hits stay reviewable."""
+                proposed_label: str | None = None, type_term: str | None = None) -> dict[str, Any]:
+        """Resolve only unique exact labels/approved aliases. Other hits stay reviewable.
+
+        Tried in order: the term as written, the proposed label, then the generic type
+        (type_term with bracketed notes removed). Each must still match exactly.
+        """
         if group not in self.entries:
             return {"status": "unknown_group", "group": group, "term": term,
                     "matched_iri": None, "matched_label": None, "requires_review": True,
                     "candidates": [], "reason": "Group absent from v11 profile"}
-        terms = [x for x in (term, proposed_label) if isinstance(x, str) and x.strip() and x != OTHER]
+        terms = [x for x in (term, proposed_label, generic_type(type_term))
+                 if isinstance(x, str) and x.strip() and x != OTHER]
+        terms = list(dict.fromkeys(terms))
+        first_ambiguous = None
         for value in terms:
             expanded = self._expanded_term(value, group, context)
             hits = self._hits(group, expanded)
@@ -176,14 +188,17 @@ class OntologyResolver:
                             "reason": compatibility["reason"]}
                 return {"status": "exact_match", "group": group, "term": term,
                         "matched_iri": e.iri, "matched_label": e.label,
-                        "method": method, "requires_review": False, "candidates": [],
+                        "method": method, "matched_via": value, "requires_review": False, "candidates": [],
                         "reason": "Unique active ontology label / reviewed alias"}
-            if hits:
-                return {"status": "ambiguous", "group": group, "term": term,
-                        "matched_iri": None, "matched_label": None,
-                        "requires_review": True,
-                        "candidates": [{"iri": e.iri, "label": e.label, "method": m} for e, m in hits],
-                        "reason": "Ambiguous label, unapproved synonym, or IRI local name"}
+            if hits and first_ambiguous is None:
+                # Keep looking: a later wording (e.g. the generic type) may still match exactly.
+                first_ambiguous = {"status": "ambiguous", "group": group, "term": term,
+                                   "matched_iri": None, "matched_label": None,
+                                   "requires_review": True,
+                                   "candidates": [{"iri": e.iri, "label": e.label, "method": m} for e, m in hits],
+                                   "reason": "Ambiguous label, unapproved synonym, or IRI local name"}
+        if first_ambiguous is not None:
+            return first_ambiguous
         # If the original LLM selected a valid class but the scientific term did not
         # match it, preserve it, but explicitly require review (broader != exact).
         original = (self.by_iri.get((group, selected_iri)) if selected_iri else None)
@@ -231,11 +246,11 @@ class OntologyResolver:
 
     def _apply(self, obj: dict, group: str, field: str, iri_field: str,
                proposed_field: str, term: str, record_id: str, role: str,
-               reports: list[dict], extra: dict | None = None) -> None:
+               reports: list[dict], extra: dict | None = None, type_field: str = "type_term") -> None:
         resolution = self.resolve(term=term or obj.get(proposed_field) or obj.get(field) or "",
                                   group=group, context=self._context(obj),
                                   selected_label=obj.get(field), selected_iri=obj.get(iri_field),
-                                  proposed_label=obj.get(proposed_field))
+                                  proposed_label=obj.get(proposed_field), type_term=obj.get(type_field))
         reports.append({"id": record_id, "role": role, **(extra or {}), **resolution})
         if resolution["status"] == "exact_match":
             obj[field] = resolution["matched_label"]
@@ -267,9 +282,11 @@ class OntologyResolver:
                             param.get("id", f"{proc['id']}:parameter:{j}"), "parameter", reports)
         for m in p2.get("measurements", []):
             self._apply(m, "property", "property_class", "property_iri", "proposed_property_label",
-                        m.get("property_name_in_text", ""), m["id"], "measurement_property", reports)
+                        m.get("property_name_in_text", ""), m["id"], "measurement_property", reports,
+                        type_field="property_term")
             self._apply(m, "technique", "technique_class", "technique_iri", "proposed_technique_label",
-                        m.get("technique_name_in_text", ""), m["id"], "measurement_technique", reports)
+                        m.get("technique_name_in_text", ""), m["id"], "measurement_technique", reports,
+                        type_field="technique_term")
         for a in p3.get("applications", []):
             self._apply(a, "application", "ontology_class", "ontology_iri", "proposed_class_label",
                         a.get("name", ""), a["id"], "application", reports)
@@ -297,79 +314,6 @@ class OntologyResolver:
                             "group": "unmapped", "term": u.get("raw_term", ""),
                             "matched_iri": None, "matched_label": None, "requires_review": True,
                             "candidates": [], "reason": u.get("reason_unresolved", "Not mapped")})
-        # Algorithmic mode: Claude returns only relation phrases and confidence,
-        # never ontology predicate labels. Resolve every proposed contextual
-        # relation here, after Pass 3b, using exact active profile vocabulary.
-        if p3.get("context_extraction_mode") == "context_only_no_ontology_labels":
-            name_to_id = defaultdict(set)
-            for m in p1.get("materials", []):
-                for name in (m.get("name"), m.get("formula"), *m.get("aliases", [])):
-                    if name: name_to_id[normalize(name)].add(m["id"])
-            for sample in p1.get("samples", []):
-                for name in (sample.get("name_in_paper"), *sample.get("aliases", [])):
-                    if name: name_to_id[normalize(name)].add(sample["id"])
-            for proc in p1.get("process_steps", []):
-                name_to_id[normalize(proc.get("name_in_text"))].add(proc["id"])
-            for m in p2.get("measurements", []):
-                for name in (m.get("property_name_in_text"), m.get("technique_name_in_text")):
-                    if name: name_to_id[normalize(name)].add(m["id"])
-            for e in p3.get("entities", []):
-                name_to_id[normalize(e.get("name"))].add(e["id"])
-            id_group = {}
-            id_group.update({m["id"]: "material" for m in p1.get("materials", [])})
-            id_group.update({m["id"]: "sample" for m in p1.get("samples", [])})
-            id_group.update({m["id"]: "process" for m in p1.get("process_steps", [])})
-            id_group.update({m["id"]: "measurement" for m in p2.get("measurements", [])})
-            id_group.update({m["id"]: m.get("entity_group", "other") for m in p3.get("entities", [])})
-            id_group.update({m["id"]: "application" for m in p3.get("applications", [])})
-            all_ids = {i for ids in name_to_id.values() for i in ids}
-            def exact_id(term):
-                if term in all_ids: return term
-                ids = name_to_id.get(normalize(term), set())
-                return next(iter(ids)) if len(ids) == 1 else None
-            # Require unique *exact* predicate name or normalized spelling.
-            # Mere semantic resemblance / fuzzy candidate must not be
-            # asserted. The source phrase remains in the audit either way.
-            rel_by_name = defaultdict(list)
-            for rel in self.profile.relations_for("relations"):
-                rel_by_name[normalize(rel.name.replace("_", " "))].append(rel)
-            for i, link in enumerate(p3.get("context_links", []), 1):
-                rid = f"CTXREL{i}"
-                subject = exact_id(link.get("subject_text", ""))
-                object_id = exact_id(link.get("object_text", ""))
-                relation_term = normalize(str(link.get("relation_phrase", "")).replace("_", " "))
-                relation_alias = RELATION_PHRASE_ALIASES.get(relation_term)
-                canonical = normalize(relation_alias.replace("_", " ")) if relation_alias else relation_term
-                matching = rel_by_name.get(canonical, [])
-                valid = (len(matching) == 1 and subject and object_id and subject != object_id
-                         and id_group.get(subject) in matching[0].subject_groups
-                         and id_group.get(object_id) in matching[0].object_groups)
-                if valid:
-                    rel = matching[0]
-                    negated = bool(re.search(r"\b(?:no|not|without|neither)\b", link.get("scope") or "", re.I))
-                    hypothetical = bool(re.search(r"\b(?:may|could|might|possible|potential)\b", link.get("scope") or "", re.I))
-                    obj = {"subject_id": subject, "predicate": rel.name,
-                           "predicate_iri": rel.ontology_iri, "object_id": object_id,
-                           "trend": "not_applicable", "scope": link.get("scope"),
-                           "polarity": "negated" if negated else "hypothetical" if hypothetical else "affirmed",
-                           "support_type": "direct", "bridge_ids": [],
-                           "evidence": link.get("evidence", []),
-                           "confidence": link.get("probability", 0.0),
-                           "extraction_method": "resolver_exact_context_phrase"}
-                    p3["relations"].append(obj)
-                    link["resolution_status"] = "exact_profile_predicate"
-                    reports.append({"id": rid, "role": "context_relation", "status": "exact_match",
-                                    "group": "relation", "term": link.get("relation_phrase", ""),
-                                    "matched_iri": rel.ontology_iri, "matched_label": rel.name,
-                                    "requires_review": False, "reason": "Unique exact active relation and IDs"})
-                else:
-                    link["resolution_status"] = "unresolved_context_relation"
-                    reason = ("ambiguous or unmatched predicate" if len(matching) != 1 else
-                              "subject/object name has no unique registry ID or mismatches predicate domain/range")
-                    reports.append({"id": rid, "role": "context_relation", "status": "unresolved_term",
-                                    "group": "relation", "term": link.get("relation_phrase", ""),
-                                    "matched_iri": None, "matched_label": None,
-                                    "requires_review": True, "reason": reason, "candidates": []})
         counts = Counter(r["status"] for r in reports)
         return {**p, "ontology_resolution": reports,
                 "ontology_resolution_summary": dict(sorted(counts.items())),

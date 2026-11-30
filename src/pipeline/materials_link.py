@@ -21,6 +21,7 @@ REVIEW_STATUSES = ("ambiguous", "space_group_conflict", "invalid_formula", "vari
 MAX_ATOMS = 200            # "CN2010" parses as C1N2010: a label, not a compound
 
 _SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_HYDRATE = re.compile(r"[·•∙*](\d*)((?:[A-Z][a-z]?\d*)+)")
 _FORMULA_CHARS = re.compile(r"^(?:[A-Z][a-z]?|\d+(?:\.\d+)?|[()\[\]])+$")
 _VARIABLE = re.compile(r"[xyzδ±,+]|(?<=\d)-|-(?=[xyzδ\d])")
 _SG_KEYWORD = re.compile(r"space[\s-]*group|symmetry|crystalli[sz]es?\s+in|structure\s+type", re.I)
@@ -62,6 +63,8 @@ def normalize_formula(formula: str | None, name: str | None = None) -> dict:
         return {"status": "no_formula", "input": formula or name, "reduced_formula": None,
                 "elements": [], "reason": "no chemical formula given"}
     s = unicodedata.normalize("NFKC", raw.translate(_SUBSCRIPTS)).replace(" ", "")
+    # Hydrates: FeCl2·4H2O -> FeCl2(H2O)4, which pymatgen can read.
+    s = _HYDRATE.sub(lambda m: f"({m.group(2)}){m.group(1)}", s)
     if _VARIABLE.search(s):
         return {"status": "variable_composition", "input": raw, "reduced_formula": None, "elements": [],
                 "reason": "variable, doped or mixed-site notation; MP holds fixed stoichiometries"}

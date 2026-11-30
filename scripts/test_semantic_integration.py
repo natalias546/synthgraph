@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +16,6 @@ from src import extract
 from src.ontology_loader import Ontology, Profile
 from src.ontology_resolver import OntologyResolver, annotate_validation
 from src.pipeline.evidence_context import enrich_structure
-from src.pipeline.export import GraphBuilder
 from src.pipeline.resolve import resolve_paper
 from src.pipeline.runner import Pipeline
 from src.pipeline.schemas import build_schemas

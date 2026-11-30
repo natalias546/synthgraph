@@ -5,7 +5,6 @@ Axes derived from captions are tagged `caption_inference_unverified`.
 """
 from __future__ import annotations
 import re
-from .scientific_context import quantities
 
 _AXIS_SPLIT = re.compile(r"(?P<y>[A-Za-z0-9αβγΔρσ𝜎𝜙φϕθΘµμΩÅ°()/_\s%+.-]{1,65}?)\s+(?:versus|vs\.?|against|as a function of)\s+(?P<x>[^,.]{2,90})", re.I)
 _FUNC = re.compile(r"(?P<y>[A-Za-zαβρΔσ𝜎𝜙φ]+)\s*\(\s*(?P<x>[TH])\s*\)",re.I)
@@ -67,8 +66,6 @@ def _visual_assessment(fig: dict) -> tuple[str, list[str]]:
     return 'unverified_picture', reasons
 
 
-def _visual_role(fig: dict) -> str:
-    return _visual_assessment(fig)[0]
 
 
 # Prefer source text (caption or embedded PDF vector text); do not use units
@@ -145,7 +142,6 @@ def _caption_axis(text:str)->tuple[str|None,str|None,str]:
 def enrich_source_objects(structure:dict)->dict:
     paragraphs=structure.get('paragraphs',[])
     by_id={p['id']:p for p in paragraphs}
-    evidence=structure.get('semantic_evidence',[])
     eqs=[]
     for index,p in enumerate(paragraphs):
         text=p.get('text','')

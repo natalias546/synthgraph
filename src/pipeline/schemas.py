@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Annotated, Literal, Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, create_model
 
@@ -51,10 +51,6 @@ class Condition(BaseModel):
 
 Polarity = Literal["reported", "negated", "hypothetical"]
 ApplicationStatus = Literal["proposed", "demonstrated", "cited", "hypothetical", "negated", "unclear"]
-ReviewStatus = Literal["unreviewed", "approved", "rejected", "unresolved"]
-
-# Claude/OpenRouter grammar size limits: do not enumerate hundreds of class names.
-MAX_ENUM = 60
 # Scientific context groups are dedicated OWL subtrees; no giant GDC/OTHER catch-all.
 CONTEXT_GROUPS = (
     "phenomenon", "mechanism", "theory_model", "instrument", "software",
@@ -64,23 +60,6 @@ CONTEXT_GROUPS = (
 
 def _lit(labels: list[str]):
     return Literal[tuple(labels or [OTHER])]  # type: ignore[valid-type]
-
-
-def _cls(labels: list[str], group: str):
-    if len(labels) <= MAX_ENUM:
-        return _lit(labels)
-    return Annotated[str, Field(description=(
-        f"Select an exact active label from allowed ontology group '{group}', "
-        f"or {OTHER}. Canonical URI is assigned by snap_classes after extraction."
-    ))]
-
-
-def _other_labels(profile: Profile) -> list[str]:
-    """Legacy helper name: union of typed scientific context groups (not application)."""
-    groups = profile.groups
-    labels = [label for group in CONTEXT_GROUPS if group in groups
-              for label in groups[group].labels if label != OTHER]
-    return list(dict.fromkeys(labels + [OTHER]))
 
 
 def build_schemas(profile: Profile) -> dict[str, type[BaseModel]]:
@@ -355,16 +334,6 @@ def _snap_group(obj: dict, field: str, group: str, proposed_field: str,
         if not obj.get(proposed_field) and original not in (None, OTHER):
             obj[proposed_field] = original
         obj[field], obj[iri_field] = OTHER, None
-
-
-def _snap(obj: dict, field: str, labels: list[str], proposed: str) -> None:
-    """Legacy utility used elsewhere: group-free label snapping only."""
-    hit = _match(obj.get(field), labels)
-    if hit is None:
-        if not obj.get(proposed) and obj.get(field) not in (None, OTHER):
-            obj[proposed] = obj[field]
-        hit = OTHER
-    obj[field] = hit
 
 
 def snap_classes(data: dict, profile: Profile, kind: str) -> dict:

@@ -6,7 +6,6 @@ python build_extension.py /path/to/matsci-v10-literature-materials-project-enric
 """
 from __future__ import annotations
 from collections import defaultdict, Counter
-from datetime import date
 from pathlib import Path
 import hashlib, json, re, sys
 from xml.sax.saxutils import escape, quoteattr
