@@ -72,11 +72,34 @@ def visual_links(paper_id, structure, doc):
                     asset_hash=candidates[0] if len(candidates)==1 else None,
                     candidate_assets=list(candidates),resolution=("caption_linked" if len(candidates)==1
                     else "ambiguous" if candidates else "unresolved")))
-                match = MORE.match(text,end) if first["kind"].lower().endswith("s") else None
+                following = MORE.match(text,end)
+                match = following if following and (first["kind"].lower().endswith("s") or following["panel"]) else None
     return {"assets":assets,"links":links}
 
 
+def unresolved_units(evidence):
+    from .scientific_context import quantities
+
+    grouped = {}
+    for source in evidence.values():
+        for q in quantities(source["sentence"]):
+            if q.get("unit_status") == "unresolved":
+                grouped.setdefault(q["unit"], []).append({
+                    "evidence_id": source["id"], "quote": q["text"],
+                    "start": q["span_start"], "end": q["span_end"],
+                })
+    return [{"unit": unit, "count": len(hits), "occurrences": hits}
+            for unit, hits in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0]))]
+
+
 def prepare_inspection(model, structure, doc):
+    from .unit_parser import unit_metadata
+    for record in model["records"]:
+        value = record["data"].get("value")
+        if isinstance(value, dict) and value.get("unit"):
+            value.update(unit_metadata(value["unit"]))
+
+    model["unresolved_units"] = unresolved_units(model["evidence"])
     model["visual_references"] = visual_links(model["paper_id"],structure,doc)
     evidence = model["evidence"]
     for e in structure["semantic_evidence"]:
@@ -94,7 +117,9 @@ def prepare_inspection(model, structure, doc):
                            r"refinement|four.probe|magnetization studies|transport properties)\b",re.I)
     model["reported_methods"] = [dict(evidence_id=e["id"],text=e["sentence"])
         for e in structure["semantic_evidence"] if e["id"] in evidence and
-        e.get("section_role")=="methods" and method_rx.search(e["sentence"])]
+        (e.get("section_role")=="methods" or re.search(
+            r"\b(?:was|were)\s+(?:determined|measured|characterized|examined)\s+(?:by|using|with)\b",
+            e["sentence"],re.I)) and method_rx.search(e["sentence"])]
 
 
 def process_chart(model):

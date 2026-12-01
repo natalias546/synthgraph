@@ -29,6 +29,7 @@ from .clean import clean_text, dehyphenate, join_lines
 from .structure import CAPTION, find_title, infer_abstract, role_for
 
 DOCLING_DEFAULTS = {
+    "recover_scripts": True,
     "do_ocr": False,                 # born-digital PDFs don't need OCR; True for scanned pages (slower)
     "table_mode": "accurate",        # TableFormer "accurate" or "fast"
     "do_cell_matching": True,        # map table cells back to PDF text cells
@@ -92,6 +93,8 @@ class DoclingParser:
                                                        num_threads=o["num_threads"]),
                 document_timeout=o["document_timeout"],
             )
+            if o["recover_scripts"] and "script_position_options" in type(po).model_fields:
+                po.script_position_options.enabled = True
             if o.get("artifacts_path"):
                 po.artifacts_path = Path(o["artifacts_path"])
             self._converter = DocumentConverter(
@@ -282,7 +285,57 @@ def _page_texts(pages: list[int], parts: list[str]) -> list[dict] | None:
     return [{"page": page, "text": clean_text(join_lines(ps))} for page, ps in merged.items()]
 
 
+def _restore_unit_powers(text, glyph_text):
+    """Transfer raised/lowered runs when the surrounding PDF characters match uniquely."""
+    offsets = [i for i,c in enumerate(text) if not c.isspace()]
+    flat = "".join(text[i] for i in offsets)
+    glyphs = re.sub(r"\s+", "", glyph_text)
+    plain = re.sub(r"[\^_]\{([^{}]+)\}", r"\1", glyphs)
+    edits = []
+    skipped = 0
+    for match in re.finditer(r"([\^_])\{([^{}]+)\}", glyphs):
+        start = match.start() - skipped
+        end = start + len(match[2])
+        skipped += 3
+        for radius in (10, 6, 3):
+            left = max(0, start-radius)
+            anchor = plain[left:end+radius]
+            pos = flat.find(anchor)
+            if pos < 0 or flat.find(anchor, pos+1) >= 0:
+                continue
+            i = pos + start-left
+            lo, hi = offsets[i], offsets[i+len(match[2])-1]+1
+            while lo and text[lo-1].isspace():
+                lo -= 1
+            edits.append((lo,hi,match[0]))
+            break
+    for lo,hi,markup in sorted(set(edits), reverse=True):
+        text = text[:lo] + markup + text[hi:]
+    return text
+
+
+def _native_scripts(item, doc):
+    """Read inline script runs without flattening unrelated child blocks."""
+    runs = []
+    marked = False
+    for ref in getattr(item, "children", []):
+        group = ref.resolve(doc)
+        if getattr(group, "label", None) != "inline":
+            continue
+        for child in group.children:
+            run = child.resolve(doc)
+            script = getattr(getattr(run, "formatting", None), "script", None)
+            marker = {"super": "^", "sub": "_"}.get(script)
+            runs.append(marker + "{" + run.text + "}" if marker else run.text)
+            marked |= bool(marker)
+    return "".join(runs) if marked else None
+
+
 def _best_text(item, doc, reader: CharReader | None, scripts: bool = True) -> tuple[str, str, list[dict] | None]:
+    native = _native_scripts(item, doc) if scripts else None
+    if native:
+        pages = {p.page_no for p in item.prov or []}
+        return native, "docling_scripts", ([{"page": pages.pop(), "text": native}] if len(pages)==1 else None)
     raw = item.text or ""
     base = clean_text(dehyphenate(raw))
     pages = [p.page_no for p in item.prov or []]
@@ -310,6 +363,13 @@ def _best_text(item, doc, reader: CharReader | None, scripts: bool = True) -> tu
     # or drop spaces; use it only when its words come in the same order as Docling's.
     if scripts and "^{" in re_text and _agrees(re_text, base) and _same_order(re_text, base):
         return re_text, "pdf_chars", _page_texts(pages, parts)
+    if scripts and ("^{" in re_text or "_{" in re_text):
+        repaired = _restore_unit_powers(base, re_text)
+        if repaired != base:
+            glyph_pages = {r["page"]:r["text"] for r in _page_texts(pages, parts) or []}
+            repaired_pages = [{**r, "text": _restore_unit_powers(r["text"], glyph_pages.get(r["page"], ""))}
+                              for r in base_pages or []]
+            return repaired, "docling+pdf_scripts", repaired_pages
     return base, src, base_pages
 
 
@@ -420,6 +480,11 @@ def structure_from_docling(doc, ingest: dict, pdf_path: Path | None = None) -> d
         _prime_glyphs(doc, reader)
         for item, _level in doc.iterate_items():
             ref = getattr(item, "self_ref", None)
+            parent = getattr(item, "parent", None)
+            if parent and getattr(parent.resolve(doc), "label", None) == "inline":
+                group = parent.resolve(doc)
+                if group.parent and _native_scripts(group.parent.resolve(doc), doc):
+                    continue
             if ref in caption_refs:
                 continue
             page = item.prov[0].page_no if getattr(item, "prov", None) else current["page_end"]

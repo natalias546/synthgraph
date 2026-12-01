@@ -29,11 +29,11 @@ from .pre_llm_review import (make_candidates, read_or_create_review, reviewed_se
                              review_summary, approved_documents, apply_reviewed_mappings, refresh_review, ReviewRequired)
 from .validate import validate_paper
 
-PIPELINE_VERSION = "0.9.4"  # legacy stage keys retained; avoid re-paying for cached requests
+PIPELINE_VERSION = "0.9.4-result-clauses-2"  # legacy stage keys retained; avoid re-paying for cached requests
 RDF_FIRST_VERSION = "1.6.0"  # source-grounded reconciliation, optional overrides, selective escalation
 # The Docling conversion is unchanged; reuse the v0.8.1 ingest cache.
 INGEST_CACHE_VERSION = "0.8.1"
-STAGES = ["ingest", "structure", "pre_llm_candidates", "human_review", "algorithmic_registry", "visuals", "pass1", "pass2", "preflight", "pass3", "context_reconcile", "semantic_escalation", "ontology_resolve", "validate", "post_llm_review", "resolve"]
+STAGES = ["ingest", "structure", "pre_llm_candidates", "human_review", "algorithmic_registry", "visuals", "pass1", "pass2", "preflight", "pass3", "context_reconcile", "semantic_escalation", "ontology_resolve", "validate", "post_llm_review", "resolve", "materials_link"]
 
 
 class Pipeline:
@@ -166,13 +166,13 @@ class Pipeline:
                                 lambda: self.docling.convert(pdf, store.dir))
             if stop_at < 1:
                 return out
-            st, fp_st = stage("structure", {"up": fp_ing},
+            st, fp_st = stage("structure", {"up": fp_ing, "quantity_grammar": 11},
                               lambda: enrich_structure(structure_from_docling(load_docling_document(store.dir / "docling.json"), ing, pdf)))
         else:
             ing, fp_ing = stage("ingest", {"pdf": pdf_hash, "parser": "pdfplumber"}, lambda: ingest_pdf(pdf))
             if stop_at < 1:
                 return out
-            st, fp_st = stage("structure", {"up": fp_ing}, lambda: enrich_structure(build_structure(ing)))
+            st, fp_st = stage("structure", {"up": fp_ing, "quantity_grammar": 11}, lambda: enrich_structure(build_structure(ing)))
         # Flat reading-order list for the LLM notebooks (same shape as the old text pass).
         write_observations(st, store.dir / "observations.json")
         # Source-level RDF is provisional: never add unverified axis/fit guesses
@@ -450,15 +450,6 @@ class Pipeline:
             save_immutable_snapshot(store.dir, 'post_llm_review', manifest)
         if stop_at < STAGES.index("resolve"):
             return out
-<<<<<<< HEAD
-        res, fp_res = stage("resolve", {"up": fp_manifest}, lambda: resolve_paper(val))
-        # Optional enrichment: link materials to Materials Project entries (computed reference data;
-        # no Claude call). Runs when cfg.mp_link is set, or when asked for with until="materials_link".
-        # A lookup failure is recorded per material, never raised.
-        if self.cfg.mp_link or until == "materials_link":
-            stage("materials_link", {"up": fp_res, "mp": self.mp_lookup.fingerprint()},
-                  lambda: link_paper(res, st, self.mp_lookup))
-=======
         from .unified_facts import build_unified_fact_store
         from .fact_store_merge import merge_validated_facts, unresolved_candidates
         from .postmerge_ontology_resolution import resolve_unified_statements
@@ -496,7 +487,7 @@ class Pipeline:
         mapping_memory = self.cfg.resolution_dir / 'ontology_mapping_registry.json'
         mapping_memory_fingerprint = (sha256_json(read_json(mapping_memory))
                                       if mapping_memory.exists() else None)
-        final, _ = stage('resolve', {'up': fp_manifest, 'fact_store_version': '5.0-universal-semantic-graph',
+        final, fp_res = stage('resolve', {'up': fp_manifest, 'fact_store_version': '5.0-universal-semantic-graph',
                                     'preflight': fp_preflight,
                                     'gap_proposals': sha256_json(gap_proposals or {}),
                                     'registry': mapping_memory_fingerprint}, do_final)
@@ -528,7 +519,12 @@ class Pipeline:
                         store.dir / 'validated_graph.ttl',
                         self.cfg.project_root / 'ontology' / 'preflight_statement_shapes.ttl'))
                 self._write_publication_manifest(pid, store.dir, facts)
->>>>>>> 0be2b207fe94c985ac4d728f28cfc892c7de45e9
+        # Optional enrichment: link materials to Materials Project entries (computed reference data;
+        # no Claude call). Runs when cfg.mp_link is set, or when asked for with until="materials_link".
+        # A lookup failure is recorded per material, never raised.
+        if self.cfg.mp_link or until == "materials_link":
+            stage("materials_link", {"up": fp_res, "mp": self.mp_lookup.fingerprint()},
+                  lambda: link_paper(final, st, self.mp_lookup))
         out["meta"] = {"title": st["title"], "pdf": pdf.name, "sha256": pdf_hash,
                        "extraction_mode": self.cfg.extraction_mode,
                        "review_fingerprint": selection["review_fingerprint"],
@@ -1161,7 +1157,6 @@ class Pipeline:
         return {"results": results, "errors": errors}
 
     # ------------------------------------------------------------------
-<<<<<<< HEAD
     def link_materials(self, results: dict, force: bool = False) -> dict:
         """Run only the materials_link stage for papers that already have a saved `resolve` output.
 
@@ -1179,7 +1174,7 @@ class Pipeline:
             r["materials_link"] = cached if cached is not None else store.save(
                 "materials_link", link_paper(res, st, self.mp_lookup), fp)
         return results
-=======
+
     def _write_publication_manifest(self, paper_id, directory, fact_store):
         """Auditable hand-off: report first, then export/publish. No DB connection."""
         directory=Path(directory)
@@ -1235,20 +1230,13 @@ class Pipeline:
                     raise ValueError(f'Review output changed after graph export: {artifact}. Re-export first.')
         return publish_graph(out_dir, uri=uri,user=user,password=password,
                              database=database,dry_run=dry_run,driver=driver)
->>>>>>> 0be2b207fe94c985ac4d728f28cfc892c7de45e9
 
     def export(self, results: dict, out_dir: Path | None = None, prune_classes=True) -> dict:
         """Write data/graph/: nodes.jsonl, relationships.jsonl, graph.ttl, review_queue.csv,
         ontology_gaps.csv, run_manifest.json."""
         out_dir = Path(out_dir or self.cfg.graph_dir)
         resolved = {pid: r["resolve"] for pid, r in results.items() if "resolve" in r}
-<<<<<<< HEAD
         links = {pid: r["materials_link"] for pid, r in results.items() if r.get("materials_link")}
-        def graph_for(statuses, destination):
-            gb = GraphBuilder(self.profile, include_statuses=statuses)
-            for pid, res in resolved.items():
-                gb.add_paper(pid, results[pid].get("meta", {}), res, links=links.get(pid))
-=======
         # Verify that the readable report still corresponds to the same store
         # finalized by the pipeline, before generating a database package.
         review_hashes={}
@@ -1283,8 +1271,7 @@ class Pipeline:
                 if store.get('statements') is not None:
                     gb.add_fact_store(pid, results[pid].get('meta', {}), store)
                 else:
-                    gb.add_paper(pid, results[pid].get("meta", {}), res)
->>>>>>> 0be2b207fe94c985ac4d728f28cfc892c7de45e9
+                    gb.add_paper(pid, results[pid].get("meta", {}), res, links=links.get(pid))
             if prune_classes:
                 gb.prune_unused_classes()
             info = gb.write(destination)
@@ -1294,15 +1281,10 @@ class Pipeline:
         # They remain unverified scientific facts; reviewed/provisional claims are segregated.
         info = graph_for(("auto_accepted",), out_dir)
         candidate_dir = out_dir / "candidates"
-<<<<<<< HEAD
-        info["candidate_graph"] = graph_for(("auto_accepted", "needs_review"), candidate_dir)
+        info["candidate_graph"] = graph_for(("candidate_accepted", "needs_review"), candidate_dir)
         info["review_queue_rows"] = write_review_queue(resolved, out_dir / "review_queue.csv", links=links)
         if links:
             info["materials_link_rows"] = write_links_csv(links, out_dir / "materials_links.csv")
-=======
-        info["candidate_graph"] = graph_for(("candidate_accepted", "needs_review"), candidate_dir)
-        info["review_queue_rows"] = write_review_queue(resolved, out_dir / "review_queue.csv")
->>>>>>> 0be2b207fe94c985ac4d728f28cfc892c7de45e9
         info["ontology_gap_rows"] = len(write_ontology_gaps(resolved, out_dir / "ontology_gaps.csv"))
         write_json(out_dir / "run_manifest.json", self.manifest())
         write_json(out_dir / 'publication_manifest.json', {

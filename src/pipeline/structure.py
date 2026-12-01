@@ -20,7 +20,7 @@ ROLE_PATTERNS = [
     ("abstract", r"abstract|summary of the work"),
     ("introduction", r"introduction|background|motivation"),
     ("methods", r"experimental|experiments?|experiment(al)? (section|details|procedures?|methods?)|methods?|"
-                r"materials and methods|methodology|measurement methods?|sample preparation|fabrication|synthesis|"
+                r"materials and methods?|methodology|measurement methods?|sample preparation|fabrication|synthesis|"
                 r"device fabrication|characteri[sz]ation|computational (details|methods?)|simulation (details|methods?)|"
                 r"growth|deposition"),
     ("results", r"results?( and discussion)?|discussion|analysis|performance"),

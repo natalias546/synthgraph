@@ -36,32 +36,31 @@ def _line_text(chars: list[dict]) -> tuple[str, dict]:
     normal = [c for c in visible if c["size"] >= 0.9 * med_size] or visible
     baseline = statistics.median(c["bottom"] for c in normal)
 
-    def is_super(c):
-        return c["size"] < 0.85 * med_size and c["bottom"] < baseline - 0.2 * med_size
+    def script(c):
+        if c["size"] >= 0.85 * med_size:
+            return ""
+        offset = c["bottom"] - baseline
+        if offset < -0.2 * med_size:
+            return "^"
+        return "_" if offset > 0.10 * med_size else ""
 
-    out, prev, in_sup = [], None, False
+    out, prev, active = [], None, ""
     for c in chars:
         t = c["text"]
-        if not t.strip():
-            if out and out[-1] != " ":
-                out.append(" ")
-            prev = c
-            continue
-        if prev is not None and c["x0"] - prev["x1"] > 0.22 * max(c["size"], 1) and out and out[-1] != " ":
-            if in_sup:
-                out.append("}")
-                in_sup = False
-            out.append(" ")
-        sup = is_super(c)
-        if sup and not in_sup:
-            out.append("^{")
-            in_sup = True
-        elif not sup and in_sup:
+        gap = prev is not None and c["x0"] - prev["x1"] > 0.22 * max(c["size"], 1)
+        mark = script(c) if t.strip() else ""
+        if active and (gap or mark != active):
             out.append("}")
-            in_sup = False
-        out.append(t)
+            active = ""
+        if (gap or not t.strip()) and out and out[-1] != " ":
+            out.append(" ")
+        if t.strip():
+            if mark and mark != active:
+                out.append(mark + "{")
+                active = mark
+            out.append(t)
         prev = c
-    if in_sup:
+    if active:
         out.append("}")
     text = "".join(out).replace(" }", "} ").strip()
     fonts = Counter(c.get("fontname", "").split("+")[-1] for c in visible)

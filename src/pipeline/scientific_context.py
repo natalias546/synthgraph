@@ -5,6 +5,9 @@ axes, acronyms, and units remain candidates until independently checked.
 """
 from __future__ import annotations
 
+from .numeric_value import DECIMAL, POWER, NUMBER, SPELLED_OR_NUMBER, magnitude
+from .unit_parser import UNIT, unit_metadata
+
 import hashlib
 import re
 from collections import defaultdict
@@ -18,12 +21,7 @@ _PROTECTED = re.compile(
 _ABBREVIATION = re.compile(r"(?:\b[A-Z]\.){1,5}$")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[\"'\(\[A-Z0-9αβγΔ𝛥])")
 _QUANTITY = re.compile(
-    r"(?<![\w])(?:[±~≈<>]?\s*[-+]?\d+(?:\.\d+)?(?:\s*\(\s*\d+\s*\))?"
-    r"(?:\s*(?:[×x]\s*10\s*(?:\^\s*\{?[-+]?\d+\}?|[-+]\s*\d+)))?)"
-    r"\s*(?:°\s*C\s*/\s*h|K\s*/\s*h|°\s*C|°C|K|Torr|mTorr|Oe|kOe|Tesla|T\b|eV|meV|nm|µm|μm|mm|cm|Å|"
-    r"GPa|MPa|Pa|mΩ\s*cm|Ω\s*cm|Ω|%|h\b|hours?\b|min\b|s\b|"
-    r"°C\s*/\s*h|K\s*/\s*h|g\s*/\s*cm\^?\{?3\}?|cm\^?\{?3\}?)",
-    re.I)
+    rf"(?<!\w)[±~≈<>]?\s*(?:{SPELLED_OR_NUMBER})(?:\s*\(\s*\d+\s*\))?\s*(?P<unit>{UNIT})")
 _PRESSURE_POWER = re.compile(r"(?<!\w)\d+\s*[-−]\s*\d+\s*Torr\b", re.I)
 _SIMPLE_VALUE = re.compile(r"(?<!\w)(?:α|L\s*[_φϕ]|Lφ|Lϕ|R\s*wp|R\s*p|a|b|c)\s*=\s*[-+]?\d+(?:\.\d+)?(?:\s*\(\d+\))?",re.I)
 _ACRONYM_DEF = re.compile(r"(?P<expanded>[A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*){0,7})\s*\((?P<short>[A-Z][A-Z0-9-]{1,8})\)")
@@ -62,10 +60,68 @@ def split_source(text: str, kind: str = "text", role: str = "") -> list[tuple[in
     return spans
 
 
+_REFERENCE_ID = re.compile(
+    r"\b(?:(?i:fig(?:ure)?s?)\.?\s+(?:S?\d+[a-z]?(?:\s*[,–-]\s*(?:S?\d+)?[a-z])?))"
+    r"|\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[A-Z]\b")
+
+# Try repeated-unit and trailing-unit expressions before the scalar grammar.
+_JOIN = r"(?P<join>\s+(?:to|and)\s+|\s*[–—]\s*|\s+-\s+|(?<!\s)-)"
+_PAIR_START = rf"(?<![\w.^{{])(?P<first>{NUMBER})"
+_LEFT_UNIT = UNIT.replace(r"|[-−]\d", "")
+_REPEATED_PAIR = re.compile(_PAIR_START + rf"\s*(?P<unit>{_LEFT_UNIT})" + _JOIN +
+                            rf"(?P<last>{NUMBER})\s*(?P=unit)(?!\w)")
+_SHARED_PAIR = re.compile(_PAIR_START + _JOIN + rf"(?P<last>{NUMBER})\s*(?P<unit>{UNIT})")
+_NON_QUANTITY = re.compile(
+    r"\bApreo\s+\d+[A-Z]\b|\b\dd(?=\s*(?:[-,]|electrons?\b|orbitals?\b|flat bands?\b|bands?\b))"
+    r"|\borbital\s+\dd\b", re.I)
+_K_CITATION = re.compile(r"(?<=K)\^\{\d{2,3}\}(?=\s*(?:[.,;)]|$))")
+
+
+_MULTIPLIER = rf"\s*[×x]\s*10\s*(?P<power>{POWER}|[+−-]\d+)"
+_UNCERTAIN = re.compile(rf"(?<![\w.])(?P<center>{DECIMAL})(?:\s*±\s*(?P<error>\d+(?:\.\d+)?)|"
+                        rf"\((?P<digits>\d+)\))(?:{_MULTIPLIER})?\s*(?P<unit>{UNIT})")
+_SCALED = re.compile(rf"(?<![\w.])(?P<center>{DECIMAL}){_MULTIPLIER}\s*(?P<unit>{UNIT})")
+
+
+def explicit_value(match):
+    groups = match.groupdict()
+    power = (groups.get("power") or "0").translate(str.maketrans("⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹−", "+-0123456789-")).strip("^{} ")
+    center = groups["center"].replace("−", "-")
+    result = {"value": magnitude(center + "e" + power), "unit": groups["unit"], **unit_metadata(groups["unit"])}
+    if groups.get("digits"):
+        decimals = len(center.partition(".")[2])
+        result["uncertainty"] = magnitude(groups["digits"] + "e" + str(int(power) - decimals))
+    elif groups.get("error"):
+        result["uncertainty"] = magnitude(groups["error"] + "e" + power)
+    return result
+
+
+def paired_value(match):
+    return {"values": [magnitude(match["first"]), magnitude(match["last"])],
+            "relation": "listed" if match["join"].strip() == "and" else "range",
+            "unit": match["unit"], **unit_metadata(match["unit"])}
+
+
 def quantities(sentence: str) -> list[dict]:
+    excluded = [m.span() for m in _REFERENCE_ID.finditer(sentence)]
+    excluded.extend(m.span() for m in _NON_QUANTITY.finditer(sentence))
+    # Mask the citation in scanner input only. Source quotes and offsets stay exact.
+    scan = _K_CITATION.sub(lambda m: " " * len(m[0]), sentence)
     found=[]; seen=set()
+    for pattern, interpret in ((_UNCERTAIN, explicit_value), (_SCALED, explicit_value),
+                               (_REPEATED_PAIR, paired_value), (_SHARED_PAIR, paired_value)):
+        for m in pattern.finditer(scan):
+            if any(a < m.end() and m.start() < b for a,b in excluded):
+                continue
+            excluded.append(m.span())
+            found.append({**interpret(m), "text": sentence[m.start():m.end()],
+                          "span_start": m.start(), "span_end": m.end(), "kind": "quantity",
+                          "quantity_kind": "scientific_quantity", "normalization_status": "raw_unverified"})
+
     for rx,kind in ((_PRESSURE_POWER,"scientific_notation_pressure"),(_QUANTITY,"quantity"),(_SIMPLE_VALUE,"parameter_assignment")):
-        for m in rx.finditer(sentence):
+        for m in rx.finditer(scan):
+            if any(a < m.end() and m.start() < b for a,b in excluded):
+                continue
             raw=m.group(0).strip(); key=(m.start(),m.end())
             if key in seen or (kind=="quantity" and any(m.start()>=a and m.end()<=b for a,b in seen)): continue
             seen.add(key)
@@ -74,9 +130,12 @@ def quantities(sentence: str) -> list[dict]:
                       "magnetic_field" if re.search(r"(?:\bT\b|Tesla|\bOe\b)",raw,re.I) else
                       "temperature_ramp_rate" if re.search(r"(?:°C\s*/\s*h|K\s*/\s*h)",raw) else
                       "temperature" if re.search(r"(?:°C|\bK\b)",raw) else
-                      "time_or_rate" if re.search(r"(?:\bh\b|hours?|°C/h|K/h)",raw,re.I) else
+                      "time_or_rate" if re.search(r"(?:\bh\b|hours?|days?|°C/h|K/h)",raw,re.I) else
                       "scientific_quantity")
-            found.append({"text":raw,"span_start":m.start(),"span_end":m.end(),
+            metadata = {"unit": m["unit"], **unit_metadata(m["unit"])} if kind == "quantity" else {}
+            if metadata.get("unit_iri") in {"urn:synthgraph:unit:" + name for name in ("Hour", "Day", "Minute", "Second", "Week")}:
+                category = "time_or_rate"
+            found.append({**metadata, "text":raw,"span_start":m.end()-len(raw),"span_end":m.end(),
                           "kind":kind,"quantity_kind":category,"normalization_status":"raw_unverified"})
     return sorted(found,key=lambda x:x["span_start"])
 

@@ -218,6 +218,15 @@ def attach_context(model, structure, selection):
                 norm(label) in norm(rows[eid]["sentence"]) for label in material_labels
                 for eid in r["evidence_ids"] if eid in roles and "specimen_and_method" in roles[eid])}
         specimen = unique(list(possible_specimens.values()))
+        # A named batch in a mixed process/result clause identifies the specimen for both.
+        batch = re.search(r"\b(?:crystal|sample|batch)\s+(#[A-Za-z0-9_]+)\s+annealed\b",target["sentence"],re.I)
+        if batch and not specimen and "susceptibility" in prop.lower():
+            sid = source_record("MaterialRun",batch[1],target["id"])
+            specimen = nodes[sid]
+            roles[target["id"]].add("named_specimen")
+            for event in events:
+                if event["event_type"]=="Annealing" and event["trigger"]["evidence_id"]==target["id"]:
+                    connect(event["id"],"PROCESSED_SPECIMEN",sid,[target["id"]])
         value = unique(values)
         missing = [label for label,item in (("method",method),("physical specimen",specimen),("reported value",value)) if not item]
         claim = dict(measurement_id=run["id"],property=prop,method_evidence_ids=[e["id"] for e in methods],
@@ -233,7 +242,7 @@ def attach_context(model, structure, selection):
             connect(run["id"],"MEASURED_SPECIMEN",specimen["id"],ids+[target["id"]])
         if value:
             text = target["sentence"]
-            match = re.search(r"(?:[~≈]\s*|(?:approximately|about)\s+)?"+re.escape(value["label"]),text,re.I)
+            match = re.search(r"(?:[~≈]\s*|(?:approximately|about|around|near)\s+)?"+re.escape(value["label"]),text,re.I)
             if match:
                 claim["reported_value"] = match[0]
                 value["data"]["reported_expression"] = match[0]

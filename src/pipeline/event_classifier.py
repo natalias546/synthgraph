@@ -26,6 +26,8 @@ _SPEC = re.compile(r'\s+(?:(?:single|thin|polycrystalline|as|mechanically|finely
 def classify(text, section_role=None):
     hits=[]
     for m in _RX.finditer(text):
+        if m.group().lower()=="ground" and re.match(r"[\s-]+states?\b",text[m.end():],re.I):
+            continue
         typ=_TYPES[int(m.lastgroup[1:])]; before=text[:m.start()]; after=text[m.end():]
         token=m.group().lower(); cat='processing'; why='lexical_candidate'
         # A formula can intervene between a participle and a specimen noun.

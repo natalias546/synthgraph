@@ -71,13 +71,16 @@ def _evidence(structure):
              for e in structure.get('semantic_evidence',[]) if e.get('id') and e.get('sentence')}
 
 
+from .numeric_value import NUMBER
+from .result_clauses import CHANGE, UNIT
+
 _REPORTED_RESULT = re.compile(
     r"\b(?:obtained|reported|measured|estimated|calculated|observed|fitted)?\s*"
     r"(?:value\s+of|value\s+for|measurement\s+of|result\s+for)\s+"
     r"(?P<property>[A-Za-z][A-Za-z\- ]{2,68}?)\s+"
     r"(?:is|was|equals|=|:)\s*(?:approximately|about|nearly|~|≈)?\s*"
-    r"(?P<value>[+\-−]?\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>eV|meV|K|°C|nm|μm|µm|Å|Oe|T|Tesla|Pa|GPa|MPa|%|Ω|mΩ\s*cm)?\b",re.I)
+    rf"(?P<value>{NUMBER})(?![\d.]|\s+\d)\s*"
+    rf"(?P<unit>{UNIT}|Å)?",re.I)
 
 
 def _seed_registry(paper_id, structure):
@@ -104,7 +107,10 @@ def _seed_registry(paper_id, structure):
         source_formulas={m['composition']['normalized'] for m in find_formula_mentions(text)}
         mentioned=[r for formula,r in materials.items() if formula in source_formulas]
         mids=[r['id'] for r in mentioned] if len(mentioned)==1 else []
-        values=list(_REPORTED_RESULT.finditer(text))
+        changes = [m for m in CHANGE.finditer(text) if not re.search(r"\b(?:no|without)\s+(?:\w+\s+){0,3}$",text[max(0,m.start()-40):m.start()],re.I)
+                   and ("anomaly" not in m["property"].lower() or
+                        re.search(r"magnetization|susceptibility|specific.heat", text, re.I))]
+        values=list(_REPORTED_RESULT.finditer(text)) + changes
         if len(values)==1:
             match=values[0]
             prop=match.group('property').strip(' ,.;:')

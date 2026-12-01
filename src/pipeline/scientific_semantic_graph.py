@@ -345,11 +345,13 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
     # Generic measurement/result clauses: cover unseen properties without a
     # fixed vocabulary such as band gap, magnetization or critical temperature.
     # Grammar must bind the property to its number in the same source sentence.
+    from .numeric_value import NUMBER
+    from .result_clauses import UNIT
     measure_rx=re.compile(
         r"\b(?:the\s+)?(?P<property>[A-Za-zα-ω][A-Za-zα-ω\w\- ]{2,75}?)\s+"
         r"(?:(?:was|were|is|are)\s+)?(?:measured|determined|estimated|calculated|found|reported)\s+"
-        r"(?:as|to\s+be|at|of|=)\s*(?P<value>[+\-−]?\s*\d+(?:\.\d+)?)\s*"
-        r"(?P<unit>°\s*C|K|eV|meV|nm|µm|mm|cm|Oe|Tesla|GPa|MPa|Pa|bar|h|s|%)?\b",re.I)
+        rf"(?:as|to\s+be|of|=)\s*(?P<value>{NUMBER})(?![\d.]|\s+\d)\s*"
+        rf"(?P<unit>{UNIT})?",re.I)
     trend_rx=re.compile(r"\b(?P<property>[A-Za-z][A-Za-z\w\- ]{2,60}?)\s+"
                         r"(?P<trend>increased|decreased|improved|deteriorated)\s+"
                         r"(?:after|following|upon)\s+(?P<process>[^,;:.]{3,65})",re.I)

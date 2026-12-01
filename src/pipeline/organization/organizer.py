@@ -5,16 +5,29 @@ from collections import Counter
 from .concepts import ConceptRegistry
 from ..scientific_event_frames import stable_id
 from ..scientific_reviewer import digest
-from ..scientific_context import quantities
+from ..numeric_value import SPELLED_OR_NUMBER, magnitude
+from ..unit_parser import UNIT, unit_metadata
+from ..scientific_context import quantities, paired_value, explicit_value, _UNCERTAIN, _SCALED, _REPEATED_PAIR, _SHARED_PAIR
 from ..scientific_event_frames import span as evidence_span
 
 TYPE={'Material':'MaterialIdentity','Specimen':'MaterialRun','Process':'ProcessRun','Measurement':'MeasurementRun','Property':'PropertyKind','Condition':'Condition','Parameter':'Parameter','Value':'Value','Observation':'Observation','Analysis':'AnalysisRecord','ScientificClaim':'ScientificClaim','Publication':'Publication','Evidence':'Evidence','Method':'Method','Model':'Model','Product':'MaterialIdentity','SourceObject':'SourceObject','Citation':'Citation','Interpretation':'Interpretation'}
 CAT={'MaterialIdentity':'Material','MaterialRun':'Material','ProcessRun':'Process','MeasurementRun':'Process','PropertyKind':'Property','Condition':'Property','Parameter':'Property','Attribute':'Property'}
 def value_from_quote(text):
-    # Parse only a single unambiguous scalar and unit; retain raw text otherwise.
-    m=re.fullmatch(r'\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([^\d]+)\s*',text)
-    if not m:return {'raw':text,'value':None,'unit':None}
-    return {'raw':text,'value':float(m[1]),'unit':m[2].strip()}
+    approximate = re.fullmatch(r"\s*([~≈∼])\s*(.+)", text)
+    if approximate:
+        return {**value_from_quote(approximate[2]), "raw": text, "qualifier": "approximate"}
+    for pattern in (_UNCERTAIN, _SCALED):
+        match = pattern.fullmatch(text.strip())
+        if match:
+            return {"raw": text, **explicit_value(match)}
+    for pattern in (_REPEATED_PAIR, _SHARED_PAIR):
+        pair = pattern.fullmatch(text.strip())
+        if pair:
+            return {'raw': text, 'value': None, **paired_value(pair)}
+    m = re.fullmatch(rf'\s*({SPELLED_OR_NUMBER})\s*(' + UNIT + r')\s*', text)
+    if not m:
+        return {'raw': text, 'value': None, 'unit': None, **unit_metadata('')}
+    return {'raw': text, 'value': magnitude(m[1]), 'unit': m[2], **unit_metadata(m[2])}
 
 def organize(report,graph,evidence,index):
     registry=ConceptRegistry(index);pid=report['paper_id'];records={};links={};issues=[]
@@ -40,7 +53,7 @@ def organize(report,graph,evidence,index):
         if typ in ('Value','Parameter','Condition'):
             raw=attrs.get('value_text') or (attrs.get('span') or {}).get('quote') or n['label'];data['value']=value_from_quote(str(raw));data['origin']='unknown';data['role']=attrs.get('scientific_role') or (attrs.get('role_analysis') or {}).get('role','unresolved')
             if attrs.get('value') is not None:
-                data['value']['reported_value']=attrs['value'];data['value']['reported_unit']=attrs.get('unit');data['value']['uncertainty']=attrs.get('uncertainty')
+                data['value']['reported_value']=attrs['value'];data['value']['reported_unit']=attrs.get('unit');data['value'].setdefault('uncertainty',attrs.get('uncertainty'))
         record(n['id'],typ,n['label'],n.get('evidence_ids',[]),data)
     for e in graph.get('relationships',[]):
         if e['source'] in records and e['target'] in records:
@@ -62,6 +75,17 @@ def organize(report,graph,evidence,index):
         if explicit_intent and e.get('conditions'):
             spec=record(stable_id('SPEC7_',pid,rid),'ProcessSpec',e['event_type']+' — stated intent',[eid],{'origin':'specified_candidate','source_text':text,'source_event':rid})
             records[rid]['data']['specification_id']=spec;link(rid,'REALIZES_SPECIFICATION',spec,[eid])
+        if e["event_type"]=="Mixing":
+            ratio = re.search(r"\bratio of\s+(\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)+)",text,re.I)
+            if ratio:
+                # Ignore purities in parentheses; identify only explicitly named element symbols.
+                from .concepts import ATOMIC_NUMBERS
+                prefix = re.sub(r"\([^)]*%[^)]*\)", "",text[:e["trigger"]["start"]])
+                symbols = [s for s in re.findall(r"\b[A-Z][a-z]?\b",prefix) if s in ATOMIC_NUMBERS]
+                parts = ratio[1].split(":")
+                if len(symbols)==len(parts) and len(set(symbols))==len(symbols):
+                    records[rid]["data"]["charge_ratio"] = dict(raw=ratio[1],basis="unspecified",
+                        parts=[dict(element=s,parts=float(v)) for s,v in zip(symbols,parts)], evidence_id=eid)
         for j,p in enumerate(e['participants']):
             target=p.get('entity_id')
             if not target and p.get('formula'):

@@ -13,6 +13,7 @@ from .specimen_lineage import mentions
 from .coreference_resolver import resolve
 from .scientific_formula import find_formula_mentions
 from .scientific_context import quantities
+from .result_clauses import CHANGE
 from .scientific_role_parser import classify_quantity
 from .scientific_token_repair import normalization_candidates
 from .scientific_entity_identity_elements import ELEMENTS
@@ -82,6 +83,9 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
         snapshots[eid]=ctx.snapshot();tokens.extend(span(e,m.start(),m.end()) for m in re.finditer(r'\w+|[^\w\s]',text))
         repairs.extend(dict(r,evidence_id=eid) for r in normalization_candidates(text))
         hits=classify(text,e.get('section_role'))
+        prior_method = re.search(r"\bsimilar to (?:our |the )?(?:recent |previous |reported )",text,re.I)
+        if prior_method:
+            hits = [h for h in hits if h["start"] < prior_method.start()]
         if e.get('source_kind') in _NONPROSE:
             classifications.extend(dict(h,evidence_id=eid,category='source_object_reference') for h in hits);continue
         local=[]
@@ -147,7 +151,13 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
             for m in local:
                 if h['end']<=m['span']['start']<end and re.search(r'\binto\s+(?:\w+\s+){0,3}$',text[h['end']:m['span']['start']],re.I) and m['resolved_entity_id']:
                     ev.outputs.append({'entity_id':m['resolved_entity_id'],'span':m['span']});produced.append(m)
-            for q in quantities(text[h['end']:end]):
+            change = CHANGE.search(text,h['end'],end)
+            condition_end = change.start() if change else end
+            if h["type"]=="Crystal growth":
+                duration = re.search(r"(\d+(?:\.\d+)?\s+days?)\s+of\s+$",text[:h["start"]],re.I)
+                if duration:
+                    ev.conditions.append(dict(kind="duration",span=span(e,*duration.span(1)),status="explicit_duration"))
+            for q in quantities(text[h['end']:condition_end]):
                 a=h['end']+q['span_start'];b=h['end']+q['span_end']
                 if any(a<f['end'] and f['start']<b for f in find_formula_mentions(text)):continue
                 ev.conditions.append({'kind':q['quantity_kind'],'span':span(e,a,b),'status':'candidate','role_analysis':classify_quantity(text,{**q,'span_start':a,'span_end':b})})
