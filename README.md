@@ -26,8 +26,9 @@ exposed through a FastAPI service and a chatbot.
 | `src/pipeline/pre_llm_review.py` | Optional sentence-by-sentence review before any Claude call (`--pre-llm-review`) |
 | `src/pipeline/materials_link.py` | Optional: checks material formulas and links them to Materials Project entries (`--mp-link`) |
 | `compressed_owl/` | Zipped v11 ontology (the `.owl` is ~160 MB, so it is not committed directly) |
-| `src/api.py` | FastAPI wrapping the query functions |
-| `src/chatbot.py` | LLM that calls the API as tools |
+| `src/queries.py` | Query functions over the exported graph (materials, measurements, synthesis, paper text, Materials Project) |
+| `src/api.py` | FastAPI wrapping the query functions, plus `/chat` |
+| `src/chatbot.py` | Chatbot: Claude answering questions by calling the query functions as tools |
 | `scripts/` | One-off transfer/restore scripts |
 | `checksums.json` | Checksums of data files (updated by `src.extract`) |
 
@@ -38,7 +39,6 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-cp .env.example .env             # then fill in your values (incl. ANTHROPIC_API_KEY; MP_API_KEY for --mp-link)
 docker compose up -d             # local Neo4j at http://localhost:7474
 ```
 
@@ -80,32 +80,7 @@ Useful flags: `python -m src.ontology_loader --dry-run` (slice summary only),
 `--pre-llm-review` (Claude reads only the sentences and table/figure crops approved in
 `data/extractions/<paper>/pre_llm_review.json`; edit it with the widget in `master_pipeline.ipynb`. Default: the full paper).
 
-`--mp-link` (after `resolve`, link materials to Materials Project entries; see below), `--mp-db-version <release>`
-(pin an MP database release for reproducible runs).
-
 To inspect each stage, review results and evaluate against `data/gold/`, use `notebooks/master_pipeline.ipynb`.
-
-### Materials Project linking (optional)
-
-With `--mp-link` (or `Config(mp_link=True)`), a `materials_link` stage runs after `resolve`. It makes no Claude
-call and the Materials Project API is free; put your key from the MP dashboard in `.env` as `MP_API_KEY=...`
-(never commit it). For each material the paper reports:
-
-1. **Formula check (local, works without a key):** subscripts are converted, only real element symbols are accepted
-   (so sample labels and acronyms such as `PR1` or `XRD2` are rejected), variable/doped formulas (`Bi2-xSbxTe3`,
-   `La0.7Sr0.3MnO3`) are set aside, and spellings are reduced (`Se3Bi2` = `Bi₂Se₃` = `Bi2Se3`), which also merges
-   them across papers in the export.
-2. **Lookup:** one batched MP search per paper; responses are cached in `data/cache/mp/`, so reruns cost nothing.
-3. **Decision:** a material is linked only when it is unambiguous: a single MP entry for the formula, or several
-   polymorphs where the paper itself states a space group near that formula (`space group P6/mmm`, `(No. 191)`)
-   and exactly one entry has it. Otherwise all candidates are kept and the material goes to the review queue
-   (`ambiguous`, `space_group_conflict`, `variable_composition`, `invalid_formula`, `not_looked_up`).
-
-Export adds `MPEntry` nodes (MP ID, space group, energy above hull, computed band gap, ICSD IDs, database
-version, link) with `Material -[:CORRESPONDS_TO]-> MPEntry` for linked materials, `rdfs:seeAlso` links in
-`graph.ttl`, and `data/graph/materials_links.csv` (one row per paper material). MP values are **computed (DFT)**
-reference data for an idealized crystal; they are never merged into the paper's samples or measurements.
-Offline test (no key): `python scripts/test_materials_link.py --owl ontology/matsci-v11-provenance-enriched.owl`.
 
 ### How terms get ontology classes
 
@@ -126,8 +101,60 @@ Prompt caching: the system prompt (the ontology glossary, most of the input) is 
 writes it once per run and every later paper reads it, so the first paper costs more than the rest. Check
 `cache_read_input_tokens` in `pl.llm.usage_table()` after a run of two or more papers.
 
+## Materials Project linking (optional)
+
+With `--mp-link` (or `Config(mp_link=True)`, or notebook section 5.1 for papers already processed), a
+`materials_link` stage runs after `resolve`, with no Claude call. Put your free key from the Materials Project
+dashboard in `.env` as `MP_API_KEY=...` (never commit it). Per material: the formula is checked locally (real
+elements only, so labels like `PR1` are rejected; doped/variable formulas are set aside; `Se3Bi2` = `Bi2Se3`),
+then one cached MP search per paper. A material is linked only when unambiguous: a single MP entry, or several
+polymorphs where the paper states a space group near the formula and exactly one entry has it. Everything else
+keeps its candidates and goes to the review queue. Export adds `MPEntry` nodes with
+`Material -[:CORRESPONDS_TO]-> MPEntry`, `rdfs:seeAlso` links in `graph.ttl`, and `data/graph/materials_links.csv`.
+MP values are **computed (DFT)** reference data for an idealized crystal, never merged with the paper's measurements.
+Offline test: `python scripts/test_materials_link.py --owl ontology/matsci-v11-provenance-enriched.owl`.
+
+## Ask the graph (chatbot)
+
+After processing papers and exporting (`data/graph/` must exist), with `ANTHROPIC_API_KEY` in `.env`:
+
+```bash
+python -m src.chatbot                  # chat in the terminal; --show-tools prints each query it runs
+python -m src.chatbot --reviewed-only  # only auto-accepted facts (data/graph/ instead of data/graph/candidates/)
+```
+
+Claude answers only from what the query tools return: materials (by name, formula in any spelling, or elements),
+a material's samples/synthesis/measurements, measurements by property and unit-converted value range,
+cross-paper comparisons, full-text search over the parsed papers, and Materials Project (see below). Every fact is cited as `[paper_id, p. N]` with its quote,
+unreviewed items are labelled, and Materials Project values are always marked as computed. By default it reads
+`data/graph/candidates/`, because algorithmic mode marks every extracted item `needs_review`, which leaves the
+main graph without facts until review. Each turn is logged to `data/chat_logs/<date>.jsonl`.
+
+In Python or a notebook:
+
+```python
+from src.chatbot import GraphChat
+chat = GraphChat()
+print(chat.ask("Which materials show magnetoresistance above 100%?")["answer"])
+```
+
+Materials Project in the chatbot (needs `MP_API_KEY`; responses cached in `data/cache/mp/`):
+`materials_project_link` gives a graph material's MP entry: the link made during processing, or else matched on the
+spot with the same rule, using the space group the paper states. `materials_project_lookup` lists all entries for
+any formula, and `materials_project_details` gives one entry's magnetism, formation energy, density, elastic moduli
+and more. Answers call an entry "the" match only when the link is unambiguous, and always label MP values as computed.
+
+The query functions work on their own too, without Claude: `from src.queries import KnowledgeGraph`.
+Offline test: `python scripts/test_chatbot.py --owl ontology/matsci-v11-provenance-enriched.owl`.
+
 ## Run the API
 
 ```bash
-uvicorn src.api:app --reload
+uvicorn src.api:app --reload           # then open http://127.0.0.1:8000/docs
 ```
+
+Endpoints: `/stats`, `/papers`, `/papers/{id}`, `/materials?q=&elements=`, `/materials/{name}`,
+`/measurements?property=&min_value=&max_value=&unit=`, `/compare?property=`, `/synthesis?material=&process=`,
+`/search?q=`, `/materials/{name}/materials-project`, `/materials-project/{formula}`,
+`/materials-project/entry/{mp_id}`, `POST /chat` (`{"question": ..., "session_id": ...}`), and
+`POST /reload` after a new export. `GRAPH_DIR` and `CHAT_MODEL` can be set in `.env`.

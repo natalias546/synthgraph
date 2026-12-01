@@ -15,6 +15,10 @@ MATERIALS_LINK_VERSION = "1.0.0"
 MP_URL = "https://next-gen.materialsproject.org/materials/{}"
 MP_FIELDS = ["material_id", "formula_pretty", "symmetry", "energy_above_hull", "is_stable",
              "theoretical", "deprecated", "band_gap", "database_IDs"]
+# Extra fields for one entry's detail view (MPLookup.details).
+DETAIL_FIELDS = MP_FIELDS + ["nsites", "volume", "density", "formation_energy_per_atom", "is_gap_direct",
+                             "is_metal", "ordering", "total_magnetization", "is_magnetic", "num_magnetic_sites",
+                             "efermi", "bulk_modulus", "shear_modulus"]
 LINKED = ("linked",)
 REVIEW_STATUSES = ("ambiguous", "space_group_conflict", "invalid_formula", "variable_composition",
                    "not_looked_up", "lookup_error")
@@ -192,11 +196,13 @@ class MPLookup:
     """
 
     def __init__(self, cache_dir: Path, api_key: str | None = None, db_version: str | None = None,
-                 allow_live: bool = True, search_fn: Callable[[list[str]], list[dict]] | None = None):
+                 allow_live: bool = True, search_fn: Callable[[list[str]], list[dict]] | None = None,
+                 details_fn: Callable[[str], dict | None] | None = None):
         self.api_key = api_key if api_key is not None else (os.getenv("MP_API_KEY") or "").strip() or None
         self.db_version = db_version
         self.allow_live = allow_live
         self._search_fn = search_fn
+        self._details_fn = details_fn
         self.cache_dir = Path(cache_dir) / (db_version or "unpinned")
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.requests = 0
@@ -225,6 +231,50 @@ class MPLookup:
                 pass
             docs = mpr.materials.summary.search(formula=formulas, deprecated=False, fields=MP_FIELDS)
         return [d if isinstance(d, dict) else d.model_dump() for d in docs]
+
+    def _mprester(self):
+        from mp_api.client import MPRester
+        kw = {"api_key": self.api_key, "use_document_model": False, "mute_progress_bars": True}
+        if self.db_version:
+            kw["db_version"] = self.db_version
+        return MPRester(**kw)
+
+    def details(self, mp_id: str) -> tuple[dict | None, str | None]:
+        """(detail record, error) for one MP ID, cached in cache_dir/details/."""
+        mp_id = mp_id.strip()
+        if not re.fullmatch(r"mp-\d+|mvc-\d+", mp_id):
+            return None, f"'{mp_id}' is not a Materials Project ID (expected e.g. mp-149)"
+        path = self.cache_dir / "details" / f"{mp_id}.json"
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8")), None
+        if not (self.allow_live and (self._details_fn or self.api_key)):
+            return None, "MP_API_KEY not set" if not self.api_key else "live MP lookups disabled"
+        try:
+            if self._details_fn:
+                doc = self._details_fn(mp_id)
+            else:
+                with self._mprester() as mpr:
+                    docs = mpr.materials.summary.search(material_ids=[mp_id], fields=DETAIL_FIELDS)
+                doc = (docs[0] if isinstance(docs[0], dict) else docs[0].model_dump()) if docs else None
+            self.requests += 1
+        except Exception as exc:
+            return None, f"{type(exc).__name__}: {str(exc)[:200]}"
+        if not doc:
+            return None, f"{mp_id} not found in Materials Project"
+        rec = _compact(doc)
+        for k in ("nsites", "volume", "density", "formation_energy_per_atom", "is_gap_direct", "is_metal",
+                  "ordering", "total_magnetization", "is_magnetic", "num_magnetic_sites", "efermi"):
+            v = doc.get(k)
+            rec[k] = str(v) if k == "ordering" and v is not None else v
+        for k in ("bulk_modulus", "shear_modulus"):
+            v = doc.get(k)
+            rec[k + "_vrh_gpa"] = v.get("vrh") if isinstance(v, dict) else None
+        rec["units"] = {"volume": "Å^3 per cell", "density": "g/cm^3", "formation_energy_per_atom": "eV/atom",
+                        "energy_above_hull_ev": "eV/atom", "band_gap_ev": "eV", "total_magnetization": "μB per cell",
+                        "efermi": "eV", "bulk_modulus_vrh_gpa": "GPa", "shear_modulus_vrh_gpa": "GPa"}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+        return rec, None
 
     def search(self, formulas: list[str]) -> tuple[dict[str, list[dict]], list[str], str | None]:
         """(results by reduced formula, formulas that could not be looked up, error message)."""
@@ -288,6 +338,9 @@ def _decide(entries: list[dict], cues: list[dict]) -> dict:
     reason = (f"{len(entries)} MP polymorphs; the paper states several space groups"
               if len(numbers) > 1 else f"{len(entries)} MP polymorphs and no space group stated near this material")
     return {"status": "ambiguous", "mp_id": None, "match_basis": None, "reason": reason, **cue_note}
+
+
+decide_link = _decide   # public name: (MP entries, space-group cues) -> link decision
 
 
 def link_paper(resolved: dict, structure: dict, lookup: MPLookup) -> dict:
