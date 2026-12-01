@@ -104,6 +104,7 @@ def reconcile_context(registry: dict, context_output: dict, structure: dict) -> 
                                'object_term_id': oid, 'scope': a.get('scope') or '',
                                'evidence': anchors, 'probability': a.get('probability', 0),
                                'source_ambiguity_id': ambiguity_id,
+                               'llm_call_label': a.get('llm_call_label'),
                                'reconciliation_method': 'typed_exact_source_anchors',
                                'resolution_status': 'awaiting_ontology_resolver'}
                     proposed.append(created)
@@ -113,6 +114,7 @@ def reconcile_context(registry: dict, context_output: dict, structure: dict) -> 
         entry = {'ambiguity_id': ambiguity_id, 'decision_kind': kind, 'status': status,
                  'reason_codes': sorted(set(reasons)), 'evidence': anchors,
                  'interpretation': a.get('interpretation', ''),
+                 'llm_call_label': a.get('llm_call_label'),
                  'source_support_probability_uncalibrated': a.get('probability'),
                  'created_link': bool(created)}
         entry['fingerprint'] = sha256_json(entry)

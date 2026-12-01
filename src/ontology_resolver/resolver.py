@@ -21,10 +21,23 @@ from pathlib import Path
 from typing import Any
 
 from ..ontology_loader import OTHER, Profile
+from ..pipeline.scientific_normalization import term_variants, normalize_extraction
+from ..pipeline.scientific_claims import normalize_claim, from_non_application
 
-RESOLVER_VERSION = "1.2.0"
+RESOLVER_VERSION = "2.0.0"
 # Reviewed lexical *predicate* cues, not OWL class assignments or a semantic
 # similarity model. Unknown phrases remain reviewable, never asserted.
+# One-to-one domain aliases for established APPLICATION names only. Never
+# match the vague word 'application' or convert experimental methods into uses.
+APPLICATION_FIELD_ALIASES = {
+    "spintronics": "spintronics application",
+    "photovoltaics": "photovoltaic application",
+    "optoelectronics": "optoelectronic application",
+    "photodetectors": "photodetector application",
+    "quantum technology": "quantum technology application",
+    "energy storage": "energy storage application",
+    "magnetic memory": "magnetic memory application",
+}
 RELATION_PHRASE_ALIASES = {
     "is part of": "part_of", "part of": "part_of",
     "composed of": "composed_of", "consists of": "composed_of",
@@ -159,7 +172,15 @@ class OntologyResolver:
             return {"status": "unknown_group", "group": group, "term": term,
                     "matched_iri": None, "matched_label": None, "requires_review": True,
                     "candidates": [], "reason": "Group absent from v11 profile"}
-        terms = [x for x in (term, proposed_label) if isinstance(x, str) and x.strip() and x != OTHER]
+        terms = []
+        if group == "application":
+            field = APPLICATION_FIELD_ALIASES.get(normalize(term))
+            if field:
+                terms.append(field)
+        for x in (term, proposed_label):
+            if isinstance(x, str) and x.strip() and x != OTHER:
+                terms.extend(term_variants(x, context))
+        terms = list(dict.fromkeys(terms))
         for value in terms:
             expanded = self._expanded_term(value, group, context)
             hits = self._hits(group, expanded)
@@ -229,27 +250,75 @@ class OntologyResolver:
                 parts.extend(str(condition.get(k, "")) for k in ("name", "symbol", "unit", "value_text"))
         return " ".join(str(s) for s in parts if s)
 
+    def _instance_class_resolution(self, obj: dict, group: str, term: str, context: str, initial: dict) -> dict:
+        """Type paper-specific individuals using a SOURCE-supported generic type.
+
+        An instance's chemical formula or specimen identifier is not a missing OWL
+        class. Broad typing never claims an exact class equivalence.
+        """
+        if group not in ("material", "sample", "process"):
+            return initial
+        if initial["status"] in ("exact_match", "existing_instance_type"):
+            return initial
+        for text in (obj.get("scientific_type_term"), obj.get("type_term")):
+            if not text:
+                continue
+            candidate = self.resolve(text, group, context=context)
+            if candidate["status"] == "exact_match":
+                return {**candidate, "term": term, "status": "typed_instance",
+                        "method": "explicit_source_type_term", "requires_review": False,
+                        "reason": "Paper-specific individual has an exact, sourced generic ontology type"}
+        # Use an ACTIVE, existing superclass. Prefer the direct SynthGraph Material
+        # root over unrelated homonyms from federated ontologies.
+        labels = {"material": ("Material",), "sample": ("Specimen",),
+                  "process": ("process",)}[group]
+        for label in labels:
+            entry = next((e for e in self.entries.get(group, []) if e.label == label), None)
+            if entry:
+                return {"status": "broad_instance_type", "group": group, "term": term,
+                        "matched_iri": entry.iri, "matched_label": entry.label,
+                        "method": "existing_ontology_superclass", "requires_review": False,
+                        "candidates": initial.get("candidates", []),
+                        "reason": "Existing broad OWL superclass; specific type not established"}
+        return initial
+
     def _apply(self, obj: dict, group: str, field: str, iri_field: str,
                proposed_field: str, term: str, record_id: str, role: str,
                reports: list[dict], extra: dict | None = None) -> None:
+        context = self._context(obj)
         resolution = self.resolve(term=term or obj.get(proposed_field) or obj.get(field) or "",
-                                  group=group, context=self._context(obj),
+                                  group=group, context=context,
                                   selected_label=obj.get(field), selected_iri=obj.get(iri_field),
                                   proposed_label=obj.get(proposed_field))
+        resolution = self._instance_class_resolution(obj, group, term, context, resolution)
+        # A measurement's generic scientific type can be more precise than the
+        # sentence fragment which merely says 'performed' or 'observed'.
+        if resolution["requires_review"] and group in ("property", "technique"):
+            hint = obj.get("property_term" if group == "property" else "technique_term")
+            if hint:
+                candidate = self.resolve(hint, group, context=context)
+                if candidate["status"] == "exact_match":
+                    resolution = {**candidate, "term": term,
+                                  "method": "explicit_scientific_type_term",
+                                  "reason": "Unique approved ontology match for extracted scientific type term"}
         reports.append({"id": record_id, "role": role, **(extra or {}), **resolution})
-        if resolution["status"] == "exact_match":
+        if resolution["status"] in ("exact_match", "typed_instance", "broad_instance_type", "existing_instance_type"):
             obj[field] = resolution["matched_label"]
             obj[iri_field] = resolution["matched_iri"]
             if obj.get(proposed_field) and normalize(obj[proposed_field]) == normalize(resolution["matched_label"]):
                 obj[proposed_field] = None
+            if resolution["status"] in ("typed_instance", "broad_instance_type"):
+                obj.setdefault("ontology_typing", {})[role] = {
+                    "status": resolution["status"], "iri": resolution["matched_iri"],
+                    "method": resolution.get("method"), "source_term": term,
+                }
         elif obj.get(field) == OTHER:
-            # Keep the original text when the ontology lacks the exact concept.
             obj[iri_field] = None
             obj[proposed_field] = obj.get(proposed_field) or term
 
     def resolve_extraction(self, extraction: dict) -> dict:
         """Return passes in the existing format, plus an audit; never mutate inputs."""
-        p = copy.deepcopy(extraction)
+        p = normalize_extraction(extraction, self)
         reports: list[dict] = []
         p1, p2, p3 = p["pass1"], p["pass2"], p["pass3"]
         for m in p1.get("materials", []):
@@ -292,6 +361,17 @@ class OntologyResolver:
                     e["entity_group"] = group
             self._apply(e, group, "ontology_class", "ontology_iri", "proposed_class_label",
                         e.get("name", ""), e["id"], "scientific_entity", reports)
+            # An explicitly sourced, but as-yet untyped, scientific mention is
+            # useful for a candidate graph. It need not become a fabricated OWL
+            # class or one human-review task per sentence. Unlike a canonical
+            # assertion, it has NO matched ontology IRI.
+            report = reports[-1]
+            if (group in ("other", "unmapped") and report["status"] in
+                    ("missing_class", "out_of_group") and not report.get("cross_group_matches")
+                    and e.get("name") and e.get("evidence")):
+                report.update(status="qualified_mention", requires_review=False,
+                              reason="Evidence-grounded untyped mention; candidate-only, no OWL equivalence",
+                              graph_tier="candidate")
         for u in p3.get("unresolved_terms", []):
             reports.append({"id": u["id"], "role": "unresolved_term", "status": "unresolved_term",
                             "group": "unmapped", "term": u.get("raw_term", ""),
@@ -333,6 +413,7 @@ class OntologyResolver:
             rel_by_name = defaultdict(list)
             for rel in self.profile.relations_for("relations"):
                 rel_by_name[normalize(rel.name.replace("_", " "))].append(rel)
+            p3.setdefault("claims", [])
             for i, link in enumerate(p3.get("context_links", []), 1):
                 rid = f"CTXREL{i}"
                 subject = exact_id(link.get("subject_text", ""))
@@ -363,13 +444,31 @@ class OntologyResolver:
                                     "matched_iri": rel.ontology_iri, "matched_label": rel.name,
                                     "requires_review": False, "reason": "Unique exact active relation and IDs"})
                 else:
+                    # Keep legacy status for older notebook code; attach the
+                    # richer candidate-claim status independently.
                     link["resolution_status"] = "unresolved_context_relation"
-                    reason = ("ambiguous or unmatched predicate" if len(matching) != 1 else
-                              "subject/object name has no unique registry ID or mismatches predicate domain/range")
-                    reports.append({"id": rid, "role": "context_relation", "status": "unresolved_term",
+                    link["claim_resolution_status"] = "normalized_claim"
+                    claim = normalize_claim(link, rid, subject, object_id)
+                    p3["claims"].append(claim)
+                    reports.append({"id": rid, "role": "context_relation", "status": "qualified_claim",
                                     "group": "relation", "term": link.get("relation_phrase", ""),
-                                    "matched_iri": None, "matched_label": None,
-                                    "requires_review": True, "reason": reason, "candidates": []})
+                                    "matched_iri": None, "matched_label": claim["semantic_relation"],
+                                    "semantic_relation": claim["semantic_relation"],
+                                    "graph_tier": "candidate", "requires_review": False,
+                                    "reason": "Claim preserved separately; no invented OWL predicate", "candidates": []})
+        # Pass 3b can misclassify observations/model fits as applications. Keep
+        # their source text and evidence in the qualified-claim layer.
+        p3.setdefault("claims", [])
+        for raw in p3.get("non_application_claims", []):
+            claim = from_non_application(raw)
+            p3["claims"].append(claim)
+            reports.append({"id": claim["id"], "role": "application_reclassified",
+                            "status": "qualified_claim", "group": "relation", "term": claim["relation_phrase"],
+                            "matched_iri": None, "matched_label": claim["semantic_relation"],
+                            "semantic_relation": claim["semantic_relation"],
+                            "requires_review": False, "graph_tier": "candidate",
+                            "reason": "Not an application; source statement preserved as qualified claim",
+                            "candidates": []})
         counts = Counter(r["status"] for r in reports)
         return {**p, "ontology_resolution": reports,
                 "ontology_resolution_summary": dict(sorted(counts.items())),
@@ -377,31 +476,91 @@ class OntologyResolver:
 
 
 def annotate_validation(validated: dict, resolved: dict) -> dict:
-    """Flag concept/class mismatches in existing validation without losing provenance.
+    """Attach orthogonal evidence, mapping and assertion evaluations to each item.
 
-    Only exact matches can be automatically accepted. This does not change OWL or
-    validate scientific truth; domain/range and causal assertions need other checks.
+    The raw extractor output is unchanged. An unresolved technique cannot erase
+    a resolved property; qualified claims never become canonical ontology edges.
     """
     index: dict[str, list[dict]] = defaultdict(list)
     for report in resolved.get("ontology_resolution", []):
         index[report["id"]].append(report)
     for item in validated.get("items", []):
         related = index.get(item.get("id"), [])
-        review = [r for r in related if r["requires_review"]]
-        if review:
-            for r in review:
-                note = f"ontology resolver ({r['role']}): {r['status']} — {r['reason']}"
-                if note not in item["notes"]:
-                    item["notes"].append(note)
-            if item["status"] == "auto_accepted":
+        item["ontology_alignments"] = [
+            {"role": r["role"], "group": r.get("group"), "status": r["status"],
+             "iri": r.get("matched_iri"), "requires_review": r.get("requires_review", True)}
+            for r in related]
+        blocking = [r for r in related if r.get("requires_review")]
+        item["alignment_status"] = (
+            "unresolved" if blocking else
+            "broad_typed" if any(r["status"] in ("broad_instance_type", "typed_instance", "existing_instance_type") for r in related)
+            else "untyped_mention" if any(r["status"] == "qualified_mention" for r in related)
+            else "qualified_claim" if any(r["status"] == "qualified_claim" for r in related)
+            else "exact" if related else "not_applicable")
+        item["evidence_status"] = ("unsupported" if item.get("issues") else
+                                   "supported" if item.get("evidence_anchors") and all(
+                                       a.get("anchor") == "exact" and a.get("literal_match", True)
+                                       for a in item.get("evidence_anchors", [])) else "uncertain")
+        pol = item.get("data", {}).get("polarity")
+        item["assertion_status"] = (
+            "hypothetical" if pol == "hypothetical" else
+            "negated" if pol == "negated" else
+            "qualified_claim" if item.get("kind") in ("context_relation_candidate", "qualified_claim") else
+            "cited" if item.get("data", {}).get("data_origin") == "cited_from_other_work" else
+            "direct_or_reported")
+        for r in blocking:
+            note = f"ontology resolver ({r['role']}): {r['status']} — {r['reason']}"
+            if note not in item["notes"]:
+                item["notes"].append(note)
+        # Never promote an ontology-ambiguous assertion to canonical status.
+        if blocking and item["status"] in ("auto_accepted", "candidate_accepted"):
+            # A missing technique alone must not invalidate a separately exact
+            # property mapping, but it prevents claiming a complete alignment.
+            missing_technique_only = (item.get("kind") == "measurement" and
+                                      all(r.get("role") == "measurement_technique" for r in blocking)
+                                      and any(r.get("role") == "measurement_property" and not r.get("requires_review")
+                                              for r in related))
+            if missing_technique_only:
+                item["alignment_status"] = "partial_property_only"
+                # A high-confidence grounded property measurement can enter the
+                # canonical graph without a technique edge; retain the missing
+                # technique as a separate unresolved mapping.
+                item["status"] = ("auto_accepted" if item["status"] == "auto_accepted"
+                                  else "candidate_accepted")
+            else:
                 item["status"] = "needs_review"
-    # Validation computes its summary before these review-status changes.
-    # Recalculate it to keep notebook tables and run exports consistent.
+        # Canonical status always requires literal grounding in the cited
+        # paragraph; normalized matches or a quote found elsewhere are not
+        # sufficient for an unreviewed canonical assertion.
+        if item["status"] == "auto_accepted" and item["evidence_status"] != "supported":
+            item["status"] = "needs_review"
+        # Independently grounded claims remain in the candidate graph.
+        if item["kind"] in ("context_relation_candidate", "qualified_claim") or \
+                item["alignment_status"] == "untyped_mention":
+            item["status"] = ("candidate_accepted" if item["evidence_status"] == "supported"
+                              else "rejected" if item.get("issues") else "needs_review")
+            item["graph_tier"] = "candidate"
+        elif item["status"] == "auto_accepted":
+            item["graph_tier"] = "canonical"
+        else:
+            item["graph_tier"] = "candidate" if item["status"] != "rejected" else "excluded"
     counts = Counter((it["kind"], it["status"]) for it in validated.get("items", []))
     validated["summary"] = [
         {"kind": kind, "status": status, "count": count}
-        for (kind, status), count in sorted(counts.items())
+        for (kind, status), count in sorted(counts.items())]
+    # 'OTHER' is not necessarily an ontology gap: if the item is intentionally
+    # preserved as an untyped candidate mention, don't inflate the OWL-gap
+    # report with one missing-class row per source sentence.
+    by_id = {i.get("id"): i for i in validated.get("items", [])}
+    original_gaps = validated.get("ontology_gaps", [])
+    validated["qualified_mentions"] = [
+        {"id": item["id"], "text": item.get("data", {}).get("name"),
+         "evidence_status": item.get("evidence_status")}
+        for item in validated.get("items", []) if item.get("alignment_status") == "untyped_mention"
     ]
+    validated["ontology_gaps"] = [g for g in original_gaps
+                                    if by_id.get(g.get("item"), {}).get("alignment_status")
+                                    not in ("untyped_mention", "qualified_claim")]
     validated["ontology_resolution_summary"] = resolved.get("ontology_resolution_summary", {})
-    validated["ontology_resolution"] = resolved.get("ontology_resolution", [])
+    validated["scientific_normalization"] = resolved.get("scientific_normalization", {})
     return validated

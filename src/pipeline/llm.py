@@ -26,6 +26,8 @@ from typing import Callable
 from pydantic import BaseModel, ValidationError
 
 from .io_utils import sha256_bytes, sha256_json, write_json
+from .response_archive import (save_llm_response, load_llm_response,
+                               archive_cached_responses, save_partial_llm_response, find_partial_llm_response)
 
 
 class IncompleteOutput(RuntimeError):
@@ -116,12 +118,18 @@ def _repair_enum_case(data, enums: dict[str, str]):
 class ClaudeExtractor:
     def __init__(self, model: str, cache_dir: Path, api_key: str | None, *, max_output_tokens: int = 16000,
                  allow_live_calls: bool = True, use_prompt_caching: bool = True,
-                 system_cache_ttl: str = "1h", mock_responder: Callable | None = None):
+                 system_cache_ttl: str = "1h", mock_responder: Callable | None = None,
+                 response_dir: Path | None = None, max_chars_per_call: int = 15000,
+                 auto_split_on_max_tokens: bool = True, max_split_attempts: int = 8):
         self.model = model
         self.cache_dir = Path(cache_dir)
+        self.response_dir = Path(response_dir or self.cache_dir.parent / "llm_responses")
         (self.cache_dir / "responses").mkdir(parents=True, exist_ok=True)
         (self.cache_dir / "prompts").mkdir(parents=True, exist_ok=True)
         self.max_output_tokens = max_output_tokens
+        self.max_chars_per_call = max_chars_per_call
+        self.auto_split_on_max_tokens = auto_split_on_max_tokens
+        self.max_split_attempts = max_split_attempts
         self.allow_live_calls = allow_live_calls
         self.use_prompt_caching = use_prompt_caching
         if system_cache_ttl not in ("5m", "1h"):
@@ -188,6 +196,14 @@ class ClaudeExtractor:
                 "src/pipeline/schemas.py.\n" + "\n".join(f"  {k}: {v}" for k, v in refused.items()))
         return status
 
+    def archive_existing_responses(self) -> dict:
+        """Copy existing cached responses into the per-paper archive; no API calls."""
+        return archive_cached_responses(self.cache_dir, self.response_dir)
+
+    def save_response(self, record: dict) -> Path:
+        """Explicitly save one request/response record to the separate archive."""
+        return save_llm_response(self.response_dir, record)
+
     def ask(self, label: str, *, system: str, task: str, schema: type[BaseModel],
             document: str | None = None, images: list[bytes] | None = None,
             paper_id: str = "_", max_tokens: int | None = None) -> dict:
@@ -205,16 +221,40 @@ class ClaudeExtractor:
 
         if cache_path.exists():
             record = json.loads(cache_path.read_text(encoding="utf-8"))
+            data = schema.model_validate(record["data"]).model_dump()
+            self.save_response(record)  # Include older cache hits in the separate archive.
             self.ledger.append({"label": label, "paper_id": paper_id, "cached": True, **record.get("usage", {})})
-            return schema.model_validate(record["data"]).model_dump()
+            return data
+
+        # Restore from the independent per-paper archive before considering a
+        # live request. This works with allow_live_calls=False and no API key.
+        archived = load_llm_response(self.response_dir, paper_id=paper_id, label=label,
+                                     request_sha256=digest)
+        if archived is not None:
+            data = schema.model_validate(archived["data"]).model_dump()
+            write_json(cache_path, archived)
+            self.ledger.append({"label": label, "paper_id": paper_id, "cached": True, **archived.get("usage", {})})
+            return data
 
         if self.mock_responder is not None:
             data = self.mock_responder(label=label, schema=schema, task=task, document=document)
             data = schema.model_validate(data).model_dump()
-            write_json(cache_path, {"request_sha256": digest, "label": label, "paper_id": paper_id,
-                                    "model": "MOCK", "usage": {}, "stop_reason": "mock", "data": data})
+            record = {"request_sha256": digest, "label": label, "paper_id": paper_id,
+                      "model": "MOCK", "usage": {}, "stop_reason": "mock", "data": data}
+            write_json(cache_path, record)
+            self.save_response(record)
             self.ledger.append({"label": label, "paper_id": paper_id, "cached": False, "mock": True})
             return data
+
+        # A prior max_tokens result is a breadcrumb for the chunk splitter:
+        # do not pay again for the exact already-failed parent request. The
+        # caller can split and replay successful child chunks even offline.
+        previous_partial = find_partial_llm_response(
+            self.response_dir, paper_id=paper_id, label=label, request_sha256=digest)
+        if previous_partial is not None:
+            raise IncompleteOutput(
+                f"{label}: this exact request previously hit max_tokens; "
+                f"saved partial at {previous_partial}; retry with smaller source chunks")
 
         if not self.allow_live_calls or self.client is None:
             raise NoCachedResponse(
@@ -241,11 +281,26 @@ class ClaudeExtractor:
         ) as stream:
             response = stream.get_final_message()
         usage = response.usage.model_dump() if response.usage else {}
+        text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         if response.stop_reason == "max_tokens":
-            raise IncompleteOutput(f"{label}: output hit max_tokens={max_tokens}")
+            # Preserve the *paid* truncated output before raising. It is not
+            # valid structured JSON and MUST NOT enter the normal replay cache.
+            partial_record = {
+                "request_sha256": digest, "label": label, "paper_id": paper_id,
+                "response_id": response.id, "model": response.model, "usage": usage,
+                "stop_reason": "max_tokens", "partial": True,
+                "seconds": round(time.time() - t0, 1),
+                "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "raw_response_text": text,
+            }
+            path = save_partial_llm_response(self.response_dir, partial_record)
+            self.ledger.append({"label": label, "paper_id": paper_id, "cached": False,
+                                "partial": True, "stop_reason": "max_tokens", **usage})
+            raise IncompleteOutput(
+                f"{label}: output hit max_tokens={max_tokens}; "
+                f"partial output and token usage saved at {path}")
         if response.stop_reason == "refusal":
             raise RuntimeError(f"{label}: the model refused this request")
-        text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         raw = _blank_to_none(json.loads(text), blank_means_none)
         try:
             data = schema.model_validate(raw).model_dump()
@@ -256,9 +311,11 @@ class ClaudeExtractor:
             "response_id": response.id, "model": response.model, "usage": usage,
             "stop_reason": response.stop_reason, "seconds": round(time.time() - t0, 1),
             "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "raw_response_text": text,  # Preserve actual LLM output for later offline analysis.
             "data": data,
         }
         write_json(cache_path, record)
+        self.save_response(record)
         self.ledger.append({"label": label, "paper_id": paper_id, "cached": False, **usage})
         print(f"  Claude call completed: {label} ({record['seconds']} s)", flush=True)
         return data
@@ -266,6 +323,6 @@ class ClaudeExtractor:
     def usage_table(self):
         import pandas as pd
         cols = ["label", "paper_id", "cached", "input_tokens", "output_tokens",
-                "cache_creation_input_tokens", "cache_read_input_tokens"]
+                "cache_creation_input_tokens", "cache_read_input_tokens", "partial", "stop_reason"]
         df = pd.DataFrame(self.ledger)
         return df[[c for c in cols if c in df.columns]] if len(df) else df

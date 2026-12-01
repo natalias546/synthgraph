@@ -6,7 +6,8 @@
     "Deprecated named classes/properties are excluded from LLM choices by default (see exclude_deprecated).",
     "Scientific context is typed by domain instead of placing all generically dependent continuants in OTHER.",
     "Class labels serve as LLM display labels; ontology IRIs remain the canonical identifiers.",
-    "Record-layer properties (wasMeasuredOn, hasReportedPropertyValue) require reified measurement/value records to satisfy their declared domains/ranges."
+    "Record-layer properties (wasMeasuredOn, hasReportedPropertyValue) require reified measurement/value records to satisfy their declared domains/ranges.",
+    "Record-level ontology vocabulary is declared under record_relations; the legacy 12 LLM relations remain unchanged. This is a read-only profile of existing OWL terms, not OWL mutation."
   ],
   "ontology_file": "matsci-v11-evidence-context-enriched.owl",
   "entity_groups": {
@@ -325,5 +326,78 @@
     }
   ],
   "exclude_deprecated": true,
-  "require_roots": true
+  "require_roots": true,
+  "record_relations": {
+    "has_fitted_parameter": {
+      "ontology_property": "https://w3id.org/matsci/ontology/evidence/hasFittedParameter",
+      "subject_class": "https://w3id.org/matsci/ontology/evidence/ModelFittingResultRecord",
+      "object_class": "https://w3id.org/matsci/ontology/evidence/FittedParameterDescription",
+      "kind": "object"
+    },
+    "has_reported_value": {
+      "ontology_property": "https://w3id.org/matsci/ontology/extraction/hasReportedPropertyValue",
+      "subject_class": "https://w3id.org/matsci/ontology/literature/ScientificExtractionRecord",
+      "object_class": "https://w3id.org/matsci/ontology/extraction/ScientificValueRecord",
+      "kind": "object"
+    },
+    "record_measured_on": {
+      "ontology_property": "https://w3id.org/matsci/ontology/extraction/wasMeasuredOn",
+      "subject_class": "https://w3id.org/matsci/ontology/literature/ScientificMeasurementRecord",
+      "object_class": "https://w3id.org/matsci/ontology/literature/MaterialMention",
+      "kind": "object"
+    },
+    "uses_fitting_model": {
+      "ontology_property": "https://w3id.org/matsci/ontology/evidence/usesFittingModel",
+      "subject_class": "https://w3id.org/matsci/ontology/evidence/ModelFittingResultRecord",
+      "object_class": null,
+      "kind": "object"
+    },
+    "has_experimental_condition": {
+      "ontology_property": "https://w3id.org/matsci/ontology/literature/hasExperimentalCondition",
+      "subject_class": "https://w3id.org/matsci/ontology/literature/ScientificExtractionRecord",
+      "object_class": "https://w3id.org/matsci/ontology/literature/ExperimentalConditionRecord",
+      "kind": "object"
+    },
+    "has_measurement_record": {
+      "ontology_property": "https://w3id.org/matsci/ontology/literature/hasMeasurementRecord",
+      "subject_class": "https://w3id.org/matsci/ontology/literature/MaterialMention",
+      "object_class": "https://w3id.org/matsci/ontology/literature/ScientificMeasurementRecord",
+      "kind": "object"
+    },
+    "has_process_description": {
+      "ontology_property": "https://w3id.org/matsci/ontology/literature/hasProcessDescription",
+      "subject_class": "https://w3id.org/matsci/ontology/literature/MaterialMention",
+      "object_class": "https://w3id.org/matsci/ontology/literature/ProcessDescription",
+      "kind": "object"
+    },
+    "specified_by_method": {
+      "ontology_property": "https://w3id.org/matsci/ontology/literature/specifiedByMethod",
+      "subject_class": "https://w3id.org/matsci/ontology/literature/ProcessDescription",
+      "object_class": null,
+      "kind": "object"
+    }
+  },
+  "record_datatypes": {
+    "fit_parameter_symbol": "https://w3id.org/matsci/ontology/evidence/fitParameterSymbol",
+    "raw_value_text": "https://w3id.org/matsci/ontology/evidence/rawValueText",
+    "quantity_unit": "https://w3id.org/matsci/ontology/evidence/quantityUnit"
+  },
+  "record_classes": {
+    "fit": "https://w3id.org/matsci/ontology/evidence/ModelFittingResultRecord",
+    "fit_parameter": "https://w3id.org/matsci/ontology/evidence/FittedParameterDescription",
+    "measurement": "https://w3id.org/matsci/ontology/literature/ScientificMeasurementRecord",
+    "value": "https://w3id.org/matsci/ontology/extraction/ScientificValueRecord",
+    "material_mention": "https://w3id.org/matsci/ontology/literature/MaterialMention",
+    "condition": "https://w3id.org/matsci/ontology/literature/ExperimentalConditionRecord",
+    "process_description": "https://w3id.org/matsci/ontology/literature/ProcessDescription"
+  },
+  "semantic_graph_roles": {
+    "note": "These are internal ontology-guided graph roles. They are NOT automatically new OWL axioms or equivalent predicates.",
+    "material_to_process": "MaterialMention -> hasProcessDescription -> ProcessDescription",
+    "material_to_measurement": "MaterialMention -> hasMeasurementRecord -> ScientificMeasurementRecord",
+    "measurement_to_value": "ScientificMeasurementRecord -> hasReportedPropertyValue -> ScientificValueRecord",
+    "process_method": "ProcessDescription -> specifiedByMethod -> source-supported method",
+    "previous_observation": "Candidate only until source attribution, matched property, and temporal evidence are independently verified",
+    "canonical_policy": "OWL-domain/range proof AND source/role validation required"
+  }
 }

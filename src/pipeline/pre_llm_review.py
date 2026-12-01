@@ -1080,7 +1080,10 @@ def approved_documents(structure:dict, selection:dict, max_chars:int=120_000)->l
                  '\n'.join(acronym_lines)+'\n\n'
         for d in docs:
             d['text']=glossary+d['text'];d['chars']=len(d['text'])
-    return docs
+    # Glossaries and origin annotations were prepended *after* initial packet
+    # construction. Enforce the final actual character cap including them.
+    from .chunking import split_document_to_limit
+    return [part for d in docs for part in split_document_to_limit(d, max_chars)]
 
 # ---------------------------------------------------------------------------
 # v0.6 safe review migration: stale stage fingerprints need not discard reviewer
