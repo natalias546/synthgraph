@@ -7,6 +7,7 @@ from typing import Literal
 
 class ReviewDecision(StrictModel):
     proposal_id: str | None
+    replaces_proposal_id: str | None = None
     source: str
     relationship: str
     target: str | None
@@ -15,7 +16,11 @@ class ReviewDecision(StrictModel):
     reason: str
 
 
+from .specimen_review import PendingRecord, PendingLink, stage
+
 class Review(StrictModel):
+    pending_records: list[PendingRecord] = []
+    pending_links: list[PendingLink] = []
     decisions: list[ReviewDecision]
     unassessed: list[str]
 
@@ -29,7 +34,7 @@ def reduction_occurrences(paper):
     runs = {}
     for eid, text in paper["evidence"].items():
         durations = re.findall(r"\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", text, re.I)
-        temps = re.findall(r"(\d+(?:\.\d+)?)\s*(?:°|\^\{o\})\s*C\b", text)
+        temps = re.findall(r"(\d+(?:\.\d+)?)\s*(?:Â°|\^\{o\})\s*C\b", text)
         if not re.search(r"\b(?:reduced|reduction)\b", text, re.I) or len(durations)!=1 or len(temps)!=1:
             continue
         matches = {s for s,r,t,ids in paper["edges"] if eid in ids and
@@ -87,6 +92,8 @@ def apply_review(graph, body, response, *, legacy=False):
             if row["verdict"]=="missing":
                 row["verdict"]="supported"
         parsed.append(ReviewDecision.model_validate(row))
+    entities=Review.model_validate(dict(blocks[0], decisions=[]))
+    stage(graph,body,entities)
     candidates={c["id"]:c for c in body["candidates"]}
     known=set(body["nodes"])|set(candidates)
     for d in parsed:
@@ -101,6 +108,14 @@ def apply_review(graph, body, response, *, legacy=False):
             valid=valid and s in eligible and s in graph["processes"]
         k=proposal_id(graph["paper_id"],s,r,t)
         valid=valid and (not d.proposal_id or (k==d.proposal_id and k in body["proposals"]))
+        old = body["proposals"].get(d.replaces_proposal_id, {})
+        if d.replaces_proposal_id:
+            valid = valid and old.get("source")==s and old.get("relationship")==r and old.get("target")!=t
+        if r=="measurement_temperature" and s in candidates and t in candidates:
+            origin, destination = candidates[s]["evidence_id"], candidates[t]["evidence_id"]
+            if origin != destination:
+                compatible = {ref["evidence_id"] for ref in body.get("retrieved",{}).get(s,[]) if not ref["conflicting_specimen"]}
+                valid = valid and destination in compatible and {origin,destination} <= ids
         typed=(r in ("measured_material","measurement_temperature","physical_specimen") and candidates.get(s,{}).get("kind")=="value" and
                ((r=="measurement_temperature" and candidates.get(t,{}).get("kind")=="temperature") or
                 (r=="measured_material" and body["nodes"].get(t,[])[:1]==["MaterialIdentity"]) or
@@ -115,6 +130,10 @@ def apply_review(graph, body, response, *, legacy=False):
             edge=graph["edges"].setdefault(k,dict(source=s,relationship=r,target=t,evidence_ids=[]))
             edge["evidence_ids"]=sorted(set(edge["evidence_ids"])|ids)
             action="confirmed" if k in body["proposals"] else "supported_link"
+            if d.replaces_proposal_id:
+                graph["edges"].pop(d.replaces_proposal_id, None)
+                graph.setdefault("superseded", {})[d.replaces_proposal_id] = k
+                action="replaced"
         elif valid and d.verdict=="contradicted" and k in graph["edges"]:
             action="flagged"
         graph["reviews"][digest(response.get("id"),d.model_dump())]=dict(proposal_id=k,verdict=d.verdict,
