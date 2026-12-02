@@ -243,6 +243,9 @@ def judge_estimate(model, packets, *, budget_usd=0.50, input_rate=2, output_rate
                   visual_mentions=references,captions=captions)
         request=dict(system=JUDGE,messages=[dict(role="user",content=json.dumps(body,ensure_ascii=False))],
                      max_tokens=output_cap)
+        if "measurement_binding" in payload:
+            from .measurement_binding import binding_request
+            request = binding_request(payload, output_cap)
         tokens=math.ceil(1.15*count(json.dumps(request,ensure_ascii=False)))+32
         cost=(tokens*Decimal(str(input_rate))+output_cap*Decimal(str(output_rate)))/1_000_000
         selected=total+cost<=Decimal(str(budget_usd))

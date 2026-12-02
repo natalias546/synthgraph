@@ -169,6 +169,24 @@ class ParserRules(unittest.TestCase):
         self.assertEqual(value_from_quote("10^{6} A/cm^{2}")["value"],1000000)
         self.assertEqual(value_from_quote("~ 10^{6} A/cm^{2}")["value"],1000000)
 
+    def test_missing_transport_bindings(self):
+        from src.pipeline.measurement_binding import missing_observation, binding_request
+        examples = [
+            ("The conductivity of Cu3BHT was 10^{3} S/cm at 300K, increasing to 10^{4} S/cm at 2 K.",
+             [(1000, "Cu3BHT", "300K"), (10000, "Cu3BHT", "2 K")]),
+            ("The room-temperature resistivity of Ni3Sn along the c axis was 6.5 µΩ cm.",
+             [(6.5, "Ni3Sn", "room-temperature")])]
+        for sentence, expected in examples:
+            binding = missing_observation({"id":"s1","sentence":sentence},{},[])
+            candidates = {c["id"]:c for c in binding["candidates"]}
+            self.assertEqual([(candidates[r["value_id"]]["value"], candidates[r["specimen_id"]]["quote"],
+                               candidates[r["temperature_id"]]["quote"]) for r in binding["proposed"]], expected)
+            for c in candidates.values():
+                self.assertEqual(sentence[c["start"]:c["end"]],c["quote"])
+            request = binding_request({"measurement_binding":binding},300)
+            self.assertIn("observations",request["tools"][0]["input_schema"]["properties"])
+        self.assertIsNone(missing_observation({"id":"s1","sentence":"The conductivity was discussed."},{},[]))
+
     def test_ground_state_vs_grinding(self):
         from src.pipeline.event_classifier import classify
         self.assertFalse(any(h["type"]=="Grinding" for h in classify("A magnetic ground state was observed.")))

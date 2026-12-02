@@ -56,7 +56,7 @@ def attach_context(model, structure, selection):
             model["records"].append(node)
         return key
 
-    def packet(question, targets, roles, missing):
+    def packet(question, targets, roles, missing, binding=None):
         included = {k: set(v) for k, v in roles.items()}
         for eid in list(included):
             for ref in refs[eid]:
@@ -96,6 +96,8 @@ def attach_context(model, structure, selection):
         for eid in included:
             e = rows[eid]
             model["evidence"].setdefault(eid,{k:e.get(k) for k in ("id","page","paragraph_id","sentence")})
+        if binding:
+            payload["measurement_binding"] = binding
         key = fingerprint(payload)
         packets.append(dict(packet_id=key, disposition="review_candidate" if missing else "resolved_locally",
                             input_bytes=len(json.dumps(payload, ensure_ascii=False).encode()), payload=payload))
@@ -282,6 +284,20 @@ def attach_context(model, structure, selection):
                 missing.append("participant of "+e["id"])
         packet("Which materials participate in these operations, and in which roles?",
                [e["id"] for e in group],roles,missing)
+
+    from .measurement_binding import missing_observation
+    for eid,e in rows.items():
+        if eid not in primary:
+            continue
+        binding = missing_observation(e, nodes, results)
+        if binding:
+            roles = {eid: {"measurement_clause"}}
+            para = by_para[e["paragraph_id"]]
+            position = para.index(e)
+            if position:
+                roles[para[position-1]["id"]] = {"preceding_context"}
+            packet("Which specimen and temperature belong to each reported measurement?",
+                   [], roles, ["missing_observation"], binding)
 
     # Specimen descriptions remain local entities. Only domain identities, processes
     # and bound properties contribute reusable concepts.
