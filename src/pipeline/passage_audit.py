@@ -143,3 +143,6 @@ def stage(graph,plan,archive):
     graph.setdefault("passage_audits",{})[plan["packet_id"]]=dict(entities=entities,findings=findings,
                                                                   evidence_requests=audit.evidence_requests)
 
+
+    history = graph.setdefault("passage_audit_history", {})
+    history[plan["packet_id"]+"/"+v["id"]] = graph["passage_audits"][plan["packet_id"]]
