@@ -86,12 +86,15 @@ def publish(driver, package, database="neo4j"):
     def write(tx):
         def run(q,**args):tx.run(q,p=pid,g=generation,**args).consume()
         run("MERGE (p:SGPaper {paper:$p,id:'@paper'}) SET p.generation=$g")
-        run("UNWIND $rows AS row MERGE (n:SGPaper {paper:$p,id:row.id}) SET n += row,n.generation=$g",rows=package["nodes"])
+        run("UNWIND $rows AS row MERGE (n:SGPaper {paper:$p,id:row.id}) SET n += row,n.generation=$g",rows=[n for n in package["nodes"] if n["kind"]!="ChemicalElement"])
+        run("UNWIND $rows AS row MERGE (n:SGElement {iri:row.iri}) SET n += row",rows=[n for n in package["nodes"] if n["kind"]=="ChemicalElement"])
         for typ,rows in groups.items():
-            run("UNWIND $rows AS row MATCH (a:SGPaper {paper:$p,id:row.source}),(b:SGPaper {paper:$p,id:row.target}) "
-                f"MERGE (a)-[r:{typ} {{id:row.id}}]->(b) SET r.paper=$p,r.generation=$g,r.status=row.status,r.data=row.data",rows=rows)
-        run("MATCH (:SGPaper {paper:$p})-[r]->(:SGPaper {paper:$p}) WHERE r.paper=$p AND r.generation<>$g DELETE r")
+            endpoint="(b:SGElement {iri:row.target})" if typ=="HAS_ELEMENT" else "(b:SGPaper {paper:$p,id:row.target})"
+            run("UNWIND $rows AS row MATCH (a:SGPaper {paper:$p,id:row.source}),"+endpoint+" "
+                f"MERGE (a)-[r:{typ} {{id:row.id}}]->(b) SET r.paper=$p,r.generation=$g,r.status=row.status,r.data=row.data,r.coefficient=row.coefficient",rows=rows)
+        run("MATCH (:SGPaper {paper:$p})-[r]->() WHERE r.paper=$p AND r.generation<>$g DELETE r")
         run("MATCH (n:SGPaper {paper:$p}) WHERE n.generation<>$g AND NOT (n)--() DELETE n")
     with driver.session(database=database) as session:
         session.run("CREATE CONSTRAINT sg_paper_identity IF NOT EXISTS FOR (n:SGPaper) REQUIRE (n.paper,n.id) IS UNIQUE").consume()
+        session.run("CREATE CONSTRAINT sg_element_iri IF NOT EXISTS FOR (n:SGElement) REQUIRE n.iri IS UNIQUE").consume()
         session.execute_write(write)
