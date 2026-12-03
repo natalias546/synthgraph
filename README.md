@@ -26,7 +26,8 @@ exposed through a FastAPI service and a chatbot.
 | `src/pipeline/pre_llm_review.py` | Optional sentence-by-sentence review before any Claude call (`--pre-llm-review`) |
 | `src/pipeline/materials_link.py` | Optional: checks material formulas and links them to Materials Project entries (`--mp-link`) |
 | `compressed_owl/` | Zipped v11 ontology (the `.owl` is ~160 MB, so it is not committed directly) |
-| `src/queries.py` | Query functions over the exported graph (materials, measurements, synthesis, paper text, Materials Project) |
+| `src/paper_graph.py` | Query functions over the notebook's full-paper graph (`organization/neo4j_full_paper.json` files, or Neo4j) |
+| `src/queries.py` | `load_graph()` (picks the graph source), plus queries over the legacy JSONL export |
 | `src/api.py` | FastAPI wrapping the query functions, plus `/chat` |
 | `src/chatbot.py` | Chatbot: Claude answering questions by calling the query functions as tools |
 | `scripts/` | One-off transfer/restore scripts |
@@ -116,36 +117,68 @@ Offline test: `python scripts/test_materials_link.py --owl ontology/matsci-v11-p
 
 ## Ask the graph (chatbot)
 
-After processing papers and exporting (`data/graph/` must exist), with `ANTHROPIC_API_KEY` in `.env`:
+The chatbot reads the graph the master notebook builds. Run the notebook for each paper through its last cell,
+which writes `data/extractions/<paper>/organization/neo4j_full_paper.json`. Then, with `ANTHROPIC_API_KEY` in `.env`:
 
 ```bash
 python -m src.chatbot                  # chat in the terminal; --show-tools prints each query it runs
-python -m src.chatbot --reviewed-only  # only auto-accepted facts (data/graph/ instead of data/graph/candidates/)
+python -m src.chatbot --source neo4j   # the papers published to Neo4j (PUBLISH_FULL_PAPER = True in the notebook)
 ```
 
-Claude answers only from what the query tools return: materials (by name, formula in any spelling, or elements),
-a material's samples/synthesis/measurements, measurements by property and unit-converted value range,
-cross-paper comparisons, full-text search over the parsed papers, and Materials Project (see below). Every fact is cited as `[paper_id, p. N]` with its quote,
-unreviewed items are labelled, and Materials Project values are always marked as computed. By default it reads
-`data/graph/candidates/`, because algorithmic mode marks every extracted item `needs_review`, which leaves the
-main graph without facts until review. Each turn is logged to `data/chat_logs/<date>.jsonl`.
+To build and publish every paper at once (the notebook's steps in a loop, no Claude calls), with Neo4j running
+(`docker compose up -d`) and `NEO4J_URI`/`NEO4J_USER`/`NEO4J_PASSWORD` in `.env`:
+
+```bash
+python scripts/publish_all.py                 # all papers in data/publications/ (--papers QM012 QM034 for some)
+python scripts/publish_all.py --no-publish    # only write the neo4j_full_paper.json files
+```
+
+Graph sources (`--source`, `GraphChat(source=...)`, `load_graph(...)`, or `GRAPH_SOURCE` for the API):
+
+| Source | Reads |
+|---|---|
+| `auto` (default) | the full-paper files if any exist, else the legacy export |
+| `files` | every `data/extractions/*/organization/neo4j_full_paper.json` |
+| `neo4j` | `SGPaper`/`SGElement` nodes, using `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`, `NEO4J_DATABASE` (read-only) |
+| `legacy` | the old JSONL export in `data/graph/[candidates/]` (`--graph-dir` to choose) |
+
+Claude answers only from what the query tools return:
+- materials: by name, formula in any spelling (`Ni3In2S2`, `Ni_{3}In_{2}S_{2}`, `In2Ni3S2`) or elements, grouped across papers;
+- a material's specimens, process steps (with conditions, ingredients and step order), measurements and author claims;
+- measurements by property and by unit-converted value range;
+- cross-paper comparisons, author claims (with hedging and citations), and full-text search over the parsed papers;
+- Materials Project (see below).
+
+Every fact is cited as `[paper_id, p. N]` with its sentence. Everything in the graph was extracted automatically, and the
+chatbot says so: statuses like `candidate`, `verified` and `source_linked` describe the extraction, not a human review.
+
+Two cases the answers flag explicitly:
+- **Values the pipeline found in a sentence but could not tie to a property** (`UnboundAttribute`, e.g. "MR was 120% at 2 K
+  and 9 T") are returned as `UnboundQuantities` with the sentence, so they can still be answered from.
+- **Measurements and process steps with no explicit link to a material** carry `material_basis`: "linked in the graph",
+  "named in the evidence sentence", or "paper's main material".
+
+Each turn is logged to `data/chat_logs/<date>.jsonl`.
 
 In Python or a notebook:
 
 ```python
 from src.chatbot import GraphChat
-chat = GraphChat()
+chat = GraphChat()                     # or GraphChat(source="neo4j")
 print(chat.ask("Which materials show magnetoresistance above 100%?")["answer"])
 ```
 
 Materials Project in the chatbot (needs `MP_API_KEY`; responses cached in `data/cache/mp/`):
-`materials_project_link` gives a graph material's MP entry: the link made during processing, or else matched on the
-spot with the same rule, using the space group the paper states. `materials_project_lookup` lists all entries for
-any formula, and `materials_project_details` gives one entry's magnetism, formation energy, density, elastic moduli
-and more. Answers call an entry "the" match only when the link is unambiguous, and always label MP values as computed.
+- `materials_project_link` matches a graph material to its MP entry on the spot. It uses the reduced formula, plus the space
+  group the paper states, to choose between polymorphs.
+- `materials_project_lookup` lists all entries for any formula.
+- `materials_project_details` gives one entry's magnetism, formation energy, density and more.
 
-The query functions work on their own too, without Claude: `from src.queries import KnowledgeGraph`.
-Offline test: `python scripts/test_chatbot.py --owl ontology/matsci-v11-provenance-enriched.owl`.
+Answers call an entry "the" match only when the link is unambiguous, and always label MP values as computed.
+
+The query functions work on their own too, without Claude: `from src.queries import load_graph; kg = load_graph()`.
+Offline test (builds two small papers with the notebook's steps; needs the unzipped ontology):
+`python scripts/test_chatbot.py`.
 
 ## Run the API
 
@@ -155,6 +188,7 @@ uvicorn src.api:app --reload           # then open http://127.0.0.1:8000/docs
 
 Endpoints: `/stats`, `/papers`, `/papers/{id}`, `/materials?q=&elements=`, `/materials/{name}`,
 `/measurements?property=&min_value=&max_value=&unit=`, `/compare?property=`, `/synthesis?material=&process=`,
-`/search?q=`, `/materials/{name}/materials-project`, `/materials-project/{formula}`,
+`/claims?q=&material=`, `/search?q=`, `/materials/{name}/materials-project`, `/materials-project/{formula}`,
 `/materials-project/entry/{mp_id}`, `POST /chat` (`{"question": ..., "session_id": ...}`), and
-`POST /reload` after a new export. `GRAPH_DIR` and `CHAT_MODEL` can be set in `.env`.
+`POST /reload` after a new notebook run. `GRAPH_SOURCE`, `CHAT_MODEL` (and `GRAPH_DIR` for the legacy export) can be
+set in `.env`.

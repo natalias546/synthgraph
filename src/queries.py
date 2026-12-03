@@ -1,6 +1,16 @@
-"""Query functions over the exported knowledge graph (used by src/api.py and src/chatbot.py).
+"""Query functions over the knowledge graph (used by src/api.py and src/chatbot.py).
 
-The graph is read from the export files (data/graph/[candidates/]nodes.jsonl + relationships.jsonl),
+Two graph formats exist; load_graph() picks one:
+  full-paper packages  what the master notebook builds now: data/extractions/<paper>/organization/
+                       neo4j_full_paper.json, or the same data published to Neo4j (SGPaper nodes).
+                       Queried by src/paper_graph.py (PaperGraph).
+  legacy JSONL export  runner.export() -> data/graph/[candidates/]: queried by KnowledgeGraph below.
+
+    from src.queries import load_graph
+    kg = load_graph()                 # "auto": full-paper packages if any, else the legacy export
+    kg = load_graph("neo4j")          # read the published papers back from Neo4j
+
+KnowledgeGraph: the legacy graph is read from the export files (data/graph/[candidates/]nodes.jsonl + relationships.jsonl),
 so nothing else needs to run: no Neo4j, no Claude, no network. Every fact returned carries its
 paper, page, verbatim quote, confidence and review status, so answers can cite their source.
 
@@ -479,6 +489,10 @@ class KnowledgeGraph:
         from .pipeline.materials_link import normalize_formula
         return normalize_formula(formula).get("reduced_formula") if formula else None
 
+    def find_claims(self, query=None, material=None, paper_id=None, limit: int = 20) -> dict:
+        return {"count": 0, "claims": [], "message": "Author claims are only in the full-paper graph format "
+                                                     "(organization/neo4j_full_paper.json); this is the legacy export."}
+
     # -- overview -----------------------------------------------------------------
     def stats(self) -> dict:
         counts = {lab: len(self.by_label[lab]) for lab in ("Paper", *FACT_LABELS) if self.by_label[lab]}
@@ -487,5 +501,43 @@ class KnowledgeGraph:
             for nid in self.by_label[lab]:
                 if self.nodes[nid].get("status"):
                     status[self.nodes[nid]["status"]] += 1
-        return {"graph_dir": str(self.graph_dir), "counts": counts, "review_status": dict(status),
+        return {"source": f"legacy export: {self.graph_dir}", "graph_dir": str(self.graph_dir), "counts": counts, "review_status": dict(status),
                 "ontology_classes": len(self.by_label["OntologyClass"])}
+
+
+GRAPH_SOURCES = ("auto", "files", "neo4j", "legacy")
+
+
+def load_graph(source: str = "auto", graph_dir: Path | str | None = None, project_root: Path = ROOT,
+               reviewed_only: bool = False):
+    """The graph the chatbot and API query.
+
+    source  "files"  : every data/extractions/*/organization/neo4j_full_paper.json (the notebook's last cell)
+            "neo4j"  : papers published to Neo4j (NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD / NEO4J_DATABASE)
+            "legacy" : the old JSONL export in graph_dir (default data/graph/candidates, or data/graph)
+            "auto"   : graph_dir given -> legacy; else full-paper packages if any exist, else legacy.
+    """
+    from .paper_graph import PaperGraph
+    source = (source or "auto").lower()
+    if source not in GRAPH_SOURCES:
+        raise ValueError(f"source must be one of {GRAPH_SOURCES}, not {source!r}")
+    root = Path(project_root)
+    if source == "auto":
+        if graph_dir is not None:
+            source = "legacy"
+        elif PaperGraph.package_paths(root):
+            source = "files"
+        else:
+            base = root / "data" / "graph"
+            if (base / "nodes.jsonl").exists() or (base / "candidates" / "nodes.jsonl").exists():
+                source = "legacy"
+            else:
+                raise FileNotFoundError(
+                    "No knowledge graph found. Run the master notebook for at least one paper through its last cell "
+                    "(it writes data/extractions/<paper>/organization/neo4j_full_paper.json), or use source='neo4j' "
+                    "for papers published to Neo4j.")
+    if source == "files":
+        return PaperGraph.from_files(project_root=root)
+    if source == "neo4j":
+        return PaperGraph.from_neo4j(project_root=root)
+    return KnowledgeGraph.load(graph_dir, reviewed_only=reviewed_only, project_root=root)

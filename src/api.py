@@ -3,7 +3,8 @@
 Run:  uvicorn src.api:app --reload        then open http://127.0.0.1:8000/docs
 
 Settings (environment or .env):
-  GRAPH_DIR       exported graph folder (default: data/graph/candidates, else data/graph)
+  GRAPH_SOURCE    auto (default) | files | neo4j | legacy   (see src.queries.load_graph)
+  GRAPH_DIR       legacy JSONL export folder (implies legacy)
   CHAT_MODEL      Claude model for /chat (default: claude-sonnet-5-5)
   ANTHROPIC_API_KEY for /chat; MP_API_KEY for live Materials Project lookups.
 Read-only: nothing here changes the graph or the extractions.
@@ -19,17 +20,17 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from .pipeline.config import load_env
-from .queries import ROOT, KnowledgeGraph
+from .queries import ROOT, load_graph
 
 load_env(ROOT)
 app = FastAPI(title="feder-kg", description="Query the materials knowledge graph extracted from papers.")
 
 
 @lru_cache(maxsize=1)
-def kg() -> KnowledgeGraph:
+def kg():
     try:
-        return KnowledgeGraph.load(os.getenv("GRAPH_DIR") or None)
-    except FileNotFoundError as exc:
+        return load_graph(os.getenv("GRAPH_SOURCE") or "auto", os.getenv("GRAPH_DIR") or None)
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(503, str(exc))
 
 
@@ -40,7 +41,7 @@ def health():
 
 @app.post("/reload")
 def reload_graph():
-    """Re-read the export files after a new pipeline run."""
+    """Re-read the graph after a new notebook run or Neo4j publish."""
     kg.cache_clear()
     return kg().stats()
 
@@ -85,6 +86,12 @@ def compare(property: str, materials: list[str] | None = Query(None)):
 @app.get("/synthesis")
 def synthesis(material: str | None = None, process: str | None = None, limit: int = 40):
     return kg().synthesis_routes(material, process, limit)
+
+
+@app.get("/claims")
+def claims(q: str | None = None, material: str | None = None, paper_id: str | None = None, limit: int = 20):
+    """Author statements (full-paper graph only)."""
+    return kg().find_claims(q, material, paper_id, limit)
 
 
 @app.get("/search")

@@ -1,9 +1,13 @@
 """Chatbot: answering questions about the knowledge graph by calling query tools.
 
 Usage:
-    python -m src.chatbot                      # chat in the terminal (reads data/graph/candidates/)
-    python -m src.chatbot --reviewed-only      # only auto-accepted facts (data/graph/)
+    python -m src.chatbot                      # chat in the terminal (graph: see src.queries.load_graph)
+    python -m src.chatbot --source neo4j       # papers published to Neo4j instead of the local files
+    python -m src.chatbot --source legacy --graph-dir data/graph/candidates   # old JSONL export
     python -m src.chatbot --model claude-haiku-5-5 --show-tools
+
+Default source "auto": the full-paper packages the master notebook writes
+(data/extractions/<paper>/organization/neo4j_full_paper.json), else the legacy export.
 
 In a notebook:
     from src.chatbot import GraphChat
@@ -17,7 +21,7 @@ import datetime as dt
 import json
 from pathlib import Path
 
-from .queries import ROOT, KnowledgeGraph
+from .queries import GRAPH_SOURCES, ROOT, load_graph
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 MAX_TOOL_ROUNDS = 8
@@ -33,8 +37,19 @@ does not contain it; never fill gaps from your own knowledge. You may explain ge
 if asked, but label that as general background, not as something from the papers.
 - Cite every fact from a paper as [paper_id, p. N] and quote the supporting text when it is short. \
 Use the paper title the first time a paper is mentioned.
-- Each fact has a review status. Items with status "needs_review" were extracted automatically and \
-have not been checked by a person: say so ("unreviewed") when you rely on them.
+- Everything in the graph was extracted automatically; nothing has been checked by a person. Status \
+fields describe the extraction: "candidate", "algorithmic", "derived", "needs_review" mean inferred and \
+unconfirmed; "verified", "source_linked", "source" mean the code matched it to the source sentence. \
+Say "unreviewed" when you rely on candidate or needs_review items, and never call anything human-verified.
+- Some results carry material_basis: how a measurement or process was tied to the material ("linked in \
+the graph", "named in the evidence sentence", or "paper's main material"). For the last one, say the \
+paper's sentence does not name the material itself.
+- find_measurements and material_profile can return "UnboundQuantities": numbers the pipeline found in a \
+sentence but did not tie to a property. Read the quote to tell the property value from its conditions, \
+quote the sentence, and say the value was not structured by the pipeline.
+- Author claims (find_claims) are what the authors state, with their hedging and citations; report \
+them as the authors' statements, not as established facts. Statements attributed to cited work are \
+not the paper's own result.
 - Materials Project entries are computed (DFT) reference data for idealized crystals. Never present \
 them as measured values, never merge them with a paper's numbers, and say "computed" whenever you \
 quote one. Different MP entries for one formula are different polymorphs.
@@ -43,8 +58,8 @@ paper's own stated space group. Call an entry "the" MP match only when its statu
 how: unique formula or space group). For "ambiguous" or "space_group_conflict", list the candidates \
 and say which space group the paper states, if any. Use materials_project_details for magnetism, \
 formation energy, density or elastic moduli of a specific MP ID, and cite MP IDs with their link.
-- Values a paper cites from other work (data_origin "cited", or a reference like [12] in the quote) \
-are not that paper's own results; say so.
+- Values a paper cites from other work (data_origin "cited", attribution other than "this_paper", or a \
+reference like [12] in the quote) are not that paper's own results; say so.
 - Report values with their units and conditions (temperature, field, ...). Don't convert or average \
 values across papers unless asked, and then show the originals too.
 - If a material name is ambiguous, use the matches the tool returns and ask which one is meant.
@@ -101,7 +116,16 @@ TOOLS = [
                     "with parameters (temperature, time, ...), inputs, outputs and step order.",
      "input_schema": {"type": "object", "properties": {
          "material": {"type": "string"}, "process": {"type": "string"},
-         "limit": {"type": "integer", "default": 40}}}},
+         "limit": {"type": "integer", "default": 20}}}},
+    {"name": "find_claims",
+     "description": "Author statements extracted from the papers (conclusions, interpretations, reported observations, "
+                    "comparisons with prior work), with stance, hedging (e.g. 'suggests'), citations and attribution. "
+                    "Use for 'what do the authors conclude/claim about ...' and for context around measurements.",
+     "input_schema": {"type": "object", "properties": {
+         "query": {"type": "string", "description": "Words the statement should contain, e.g. 'topological insulator'."},
+         "material": {"type": "string"},
+         "paper_id": {"type": "string"},
+         "limit": {"type": "integer", "default": 20}}}},
     {"name": "search_paper_text",
      "description": "Full-text search over the parsed papers' paragraphs. Use when the structured graph lacks something, "
                     "for context, or for questions about methods and discussion. Returns paragraphs with paper and page.",
@@ -135,7 +159,7 @@ TOOLS = [
 ]
 
 
-def run_tool(kg: KnowledgeGraph, name: str, args: dict) -> dict:
+def run_tool(kg, name: str, args: dict) -> dict:
     """Dispatch one tool call to the query layer. Errors come back as data for Claude to read."""
     try:
         if name == "graph_stats":
@@ -155,7 +179,9 @@ def run_tool(kg: KnowledgeGraph, name: str, args: dict) -> dict:
         if name == "compare_property":
             return kg.compare_property(args["property"], args.get("materials"))
         if name == "synthesis_routes":
-            return kg.synthesis_routes(args.get("material"), args.get("process"), int(args.get("limit", 40)))
+            return kg.synthesis_routes(args.get("material"), args.get("process"), int(args.get("limit", 20)))
+        if name == "find_claims":
+            return kg.find_claims(args.get("query"), args.get("material"), args.get("paper_id"), int(args.get("limit", 20)))
         if name == "search_paper_text":
             return kg.search_text(args["query"], args.get("paper_id"), int(args.get("k", 8)))
         if name == "materials_project_link":
@@ -187,12 +213,12 @@ def _dump(result: dict) -> str:
 
 
 class GraphChat:
-    """Multi-turn chat over one exported graph.."""
+    """Multi-turn chat over the knowledge graph (kg: a PaperGraph or KnowledgeGraph; default load_graph(source))."""
 
-    def __init__(self, kg: KnowledgeGraph | None = None, client=None, model: str = DEFAULT_MODEL,
+    def __init__(self, kg=None, client=None, model: str = DEFAULT_MODEL,
                  max_tokens: int = 4000, project_root: Path = ROOT, log_dir: Path | None = None,
-                 reviewed_only: bool = False):
-        self.kg = kg or KnowledgeGraph.load(reviewed_only=reviewed_only, project_root=project_root)
+                 reviewed_only: bool = False, source: str = "auto"):
+        self.kg = kg or load_graph(source, project_root=project_root, reviewed_only=reviewed_only)
         self.model = model
         self.max_tokens = max_tokens
         self.messages: list[dict] = []
@@ -250,7 +276,7 @@ class GraphChat:
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
             rec = {"time": dt.datetime.now().isoformat(timespec="seconds"), "model": self.model,
-                   "graph_dir": str(self.kg.graph_dir), "question": question, **out}
+                   "graph": str(getattr(self.kg, "source", None) or self.kg.graph_dir), "question": question, **out}
             with open(self.log_dir / f"{dt.date.today().isoformat()}.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         except OSError:
@@ -259,15 +285,17 @@ class GraphChat:
 
 def main():
     ap = argparse.ArgumentParser(description="Chat with the knowledge graph (Claude + query tools).")
-    ap.add_argument("--graph-dir", type=Path, default=None, help="exported graph folder (default: data/graph/candidates)")
-    ap.add_argument("--reviewed-only", action="store_true", help="use data/graph/ (auto-accepted facts only)")
+    ap.add_argument("--source", choices=GRAPH_SOURCES, default="auto",
+                    help="files = notebook's full-paper packages, neo4j = published papers, legacy = old JSONL export")
+    ap.add_argument("--graph-dir", type=Path, default=None, help="legacy export folder (implies --source legacy)")
+    ap.add_argument("--reviewed-only", action="store_true", help="legacy export: data/graph/ (auto-accepted only)")
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--show-tools", action="store_true", help="print each tool call")
     args = ap.parse_args()
-    kg = KnowledgeGraph.load(args.graph_dir, reviewed_only=args.reviewed_only)
+    kg = load_graph(args.source, args.graph_dir, reviewed_only=args.reviewed_only)
     chat = GraphChat(kg, model=args.model)
     s = kg.stats()
-    print(f"Graph: {s['graph_dir']}\n  {s['counts']}  review status: {s['review_status']}")
+    print(f"Graph: {s['source']}\n  {s['counts']}")
     print("Ask a question. Commands: /reset (new conversation), /quit.\n")
     show = (lambda n, a: print(f"  [tool] {n} {json.dumps(a, ensure_ascii=False)}")) if args.show_tools else None
     while True:
