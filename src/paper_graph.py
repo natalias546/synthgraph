@@ -640,8 +640,9 @@ class PaperGraph:
             words = re.findall(r"[a-z0-9]{3,}", _norm(query))
             hits = sorted(((sum(w in _norm(p.get("sentence")) for w in words), pid, eid, p) for (pid, eid), p in self.passages.items()
                            if not paper_id or paper_id.casefold() in pid.casefold()), key=lambda x: -x[0])
-            return {"count": 0, "results": [{"paper_id": pid, "paragraph_id": p.get("paragraph_id"), "page": p.get("page"),
-                                             "text": p.get("sentence")} for s, pid, eid, p in hits[:k] if s]}
+            results = [{"paper_id": pid, "paragraph_id": p.get("paragraph_id"), "page": p.get("page"),
+                        "text": p.get("sentence")} for score, pid, _, p in hits[:k] if score]
+            return {"count": len(results), "results": results}
         hits = index.search(query, k=k * 4 if paper_id else k)
         if paper_id:
             hits = [h for h in hits if paper_id.casefold() in h["paper_id"].casefold()]

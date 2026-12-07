@@ -17,7 +17,8 @@ opentelemetry-api==1.45.1
 owlready2==0.51
 pandas==3.0.5
 pdfplumber==0.11.10
-pint==0.26.2
+pint==0.25.3 ; python_version < '3.12'
+pint==0.26.2 ; python_version >= '3.12'
 pydantic==2.14.1
 pydantic_core==2.50.1
 python-dotenv==1.2.4
@@ -32,10 +33,17 @@ typing_extensions==4.16.0
 mp-api>=0.45
 uvicorn==0.54.0
 
+# Direct imports used by the extraction and ontology code.
+PyYAML
+Pillow
+lxml
+docling-core
+pymatgen
+
 # Notebooks (optional)
 jupyterlab
 ipykernel
 
 # Optional Jupyter UI for pre-LLM human evidence and ontology candidate review.
-# Existing requirements.txt intentionally remains unchanged.
+# Notebook widgets for reviewing candidates.
 ipywidgets>=8,<9
