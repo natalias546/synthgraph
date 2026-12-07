@@ -41,26 +41,34 @@ how the extraction was checked against the source, not a human review.
 
 ## Setup
 
-```bash
+Run these commands from the project root. The setup below was tested with Python 3.11 on Windows. Start Docker Desktop before the Neo4j steps.
+
+```powershell
+# Windows PowerShell
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip check
 ```
 
-**Ontology files.** These are only needed to process new PDFs (the notebook's pdf mode). The replay mode, the
-archived papers in `corpus_replay/` and the chatbot work without them. The large files are gitignored, so copy
-them in from the team's shared archive:
+On macOS or Linux, activate the environment with `source .venv/bin/activate`. If PowerShell blocks activation, use `.\.venv\Scripts\python.exe` in place of `python`.
 
-- `ontology/matsci-v11-evidence-context-enriched.owl` (about 164 MB)
-- `ontology/v6/scientific_review_index.json`
+If the pip upgrade reports `CERTIFICATE_VERIFY_FAILED` on Windows, point pip at a PEM bundle from your administrator, or export the Windows trust store for this environment and retry the installation commands above:
 
-The notebook checks that the two come from the same build.
+```powershell
+python -c "import ssl,pathlib; pathlib.Path('.venv/windows-ca.pem').write_text(''.join(ssl.DER_cert_to_PEM_cert(c) for s in ('ROOT','CA') for c,t,u in ssl.enum_certificates(s) if t=='x509_asn'),encoding='ascii')"
+$env:PIP_CERT = (Resolve-Path .venv/windows-ca.pem).Path
+```
+
+**PDF and ontology inputs.** Archived replay and Neo4j chat use the committed snapshots. For fresh PDF processing, place at least one paper in `data/publications/` and copy `ontology/matsci-v11-evidence-context-enriched.owl` from the team's shared archive. The matching index at `ontology/v6/scientific_review_index.json` is already tracked. The notebook checks the OWL against the index. The standalone ontology lookup also requires the OWL.
 
 **Keys and settings.** Put these in a `.env` file in the project root (it's gitignored, so don't commit it):
 
 ```
 ANTHROPIC_API_KEY=...          # for the chatbot (and the optional Claude steps)
 MP_API_KEY=...                 # optional, for Materials Project lookups
+GRAPH_SOURCE=neo4j             # FastAPI reads the published archive
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=change-me
@@ -70,6 +78,12 @@ NEO4J_PASSWORD=change-me
 
 ```bash
 docker compose up -d             # browser at http://localhost:7474
+```
+
+On first startup the container can show `Up` before Bolt accepts connections. Before publishing, open the Neo4j browser and run `RETURN 1 AS ready`, or use the command below with your configured login. Continue once it returns `1`.
+
+```bash
+docker compose exec neo4j cypher-shell -u neo4j "RETURN 1 AS ready"
 ```
 
 The login comes from `NEO4J_USER` / `NEO4J_PASSWORD` (default `neo4j` / `change-me`). The password only takes
@@ -93,9 +107,8 @@ directly; there are some starter queries further down.
 ### Web page
 
 ```bash
-python scripts/chat_web.py                   # opens http://127.0.0.1:8000
 python scripts/chat_web.py --source neo4j    # use the papers in Neo4j
-python scripts/chat_web.py --port 8080 --no-browser
+python scripts/chat_web.py --source neo4j --port 8080 --no-browser
 ```
 
 - Type a question and press Enter (Shift+Enter for a new line). Follow-up questions keep the conversation.
@@ -109,8 +122,7 @@ It runs on your machine only, and stops with Ctrl+C. Each question is a paid Cla
 ### Terminal, Python and API
 
 ```bash
-python -m src.chatbot                  # chat in the terminal; --show-tools prints each query
-python -m src.chatbot --source neo4j
+python -m src.chatbot --source neo4j --show-tools
 ```
 
 ```python
@@ -120,7 +132,7 @@ print(chat.ask("Which materials show magnetoresistance above 100%?")["answer"])
 ```
 
 ```bash
-uvicorn src.api:app --reload           # then open http://127.0.0.1:8000/docs
+python -m uvicorn src.api:app --port 8001  # open http://127.0.0.1:8001/docs
 ```
 
 API endpoints:
@@ -149,7 +161,7 @@ The archived papers in `corpus_replay/` reach the chatbot through Neo4j, so publ
 
 ### What it can answer
 
-Claude doesn't write its own queries. It picks from 12 tools and fills in their filters:
+Claude doesn't write its own queries. It picks from 13 tools and fills in their filters:
 
 - **Overview:** `graph_stats`, `list_papers`, `paper_summary`
 - **Materials:** `find_materials` (by name, any formula spelling, or elements), `material_profile`
@@ -185,6 +197,8 @@ Re-publishing a paper replaces its old version.
 
 The pdf mode's defaults make no Claude calls (`extraction_mode="algorithmic"`, `allow_live_calls=False`). The
 optional review cells show a cost estimate before anything is sent.
+
+Launch Jupyter from the activated environment with `python -m jupyterlab notebooks/master_pipeline.ipynb`. Select the environment's Python kernel and run all cells. Default replay works before Neo4j publication.
 
 The last cell is a chatbot cell. With `ASK_CHATBOT = False` it only shows the graph summary; set it to `True` to ask
 a question.
