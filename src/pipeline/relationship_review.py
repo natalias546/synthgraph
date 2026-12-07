@@ -1,4 +1,4 @@
-"""Local relationship-review graph keyed by paper-scoped semantic triples."""
+"""Relationship review graph, keyed by per-paper triples."""
 import re
 from .paper_review import Citation, StrictModel
 from .paper_inspection import digest
@@ -30,7 +30,7 @@ def proposal_id(paper, source, relation, target):
 
 
 def reduction_occurrences(paper):
-    """A cited occurrence is a local identity; equal conditions alone never merge runs."""
+    """Each cited occurrence is its own thing; matching conditions alone don't merge runs."""
     runs = {}
     for eid, text in paper["evidence"].items():
         durations = re.findall(r"\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", text, re.I)

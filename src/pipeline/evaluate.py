@@ -1,4 +1,4 @@
-"""Stage 8 — Evaluation against hand-annotated gold files (gold/<paper_id>.json).
+"""Score extractions against hand-labeled gold files (gold/<paper_id>.json).
 
 Gold format (see gold/README.md):
 {
@@ -10,8 +10,7 @@ Gold format (see gold/README.md):
                      "sample": "sample B", "value": 2.3, "unit": "ms"}],
   "relations":     [{"subject": "annealing", "predicate": "influences", "object": "carrier lifetime", "trend": "increases"}]
 }
-Scores are precision / recall / F1 per item type. Matching is deliberately simple and
-transparent; inspect the per-item match tables, not only the scores.
+Gives precision, recall and F1 per item type. The matching is simple on purpose, so check the match tables too.
 """
 from __future__ import annotations
 
@@ -113,12 +112,11 @@ def evaluate_paper(resolved: dict, gold: dict, include=("auto_accepted", "needs_
 
 
 def draft_gold_from_extraction(resolved: dict, path: Path):
-    """Write the extraction in gold format as a STARTING POINT for a human annotator.
+    """Write the extraction in gold format as a starting point for someone to correct.
 
-    Correct it against the paper and save as gold/<paper_id>.json. Beware anchoring
-    bias: also add what the model missed, don't only delete what it got wrong.
+    Fix it against the paper and save it as gold/<paper_id>.json. Remember to add what the model missed too.
     """
-    data = lambda k: [it["data"] for it in resolved["items"] if it["kind"] == k and it["status"] != "rejected"]  # noqa: E731
+    data = lambda k: [it["data"] for it in resolved["items"] if it["kind"] == k and it["status"] != "rejected"]
     sname = {s["id"]: s["name_in_paper"] for s in data("sample")}
     readable = dict(sname)
     for p in data("process_step"):
@@ -127,7 +125,7 @@ def draft_gold_from_extraction(resolved: dict, path: Path):
             readable[x["id"]] = x["attribute_class"]
     for e in data("entity"):
         readable[e["id"]] = e["name"]
-    nm = lambda x: x[5:] if x.startswith("PROP:") else readable.get(x, x)  # noqa: E731
+    nm = lambda x: x[5:] if x.startswith("PROP:") else readable.get(x, x)
     gold = {
         "_note": "DRAFT generated from model output. Correct, complete, then rename to <paper_id>.json.",
         "samples": [{"name": s["name_in_paper"], "aliases": s.get("aliases", []), "ontology_class": s["ontology_class"]}

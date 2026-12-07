@@ -1,4 +1,4 @@
-"""Risk-weighted, deduplicable mapping review priorities (offline)."""
+"""Rank mappings for review by risk (offline)."""
 from __future__ import annotations
 
 
@@ -12,7 +12,7 @@ def rank_mapping(mapping: dict, downstream_impact: int = 0) -> dict:
     if status in ('unmatched', 'ambiguous', 'incompatible', 'unsupported_evidence', 'abstained'):
         score += 30; reasons.append('unresolved_or_incompatible_mapping')
     if status in ('broad_typed', 'qualified_claim'):
-        score += 0  # valid candidate representation, NOT a canonical exact mapping
+        score += 0
     if ambiguity > 1 and status != 'qualified_claim':
         score += min(20, 5*ambiguity)
         reasons.append('multiple_plausible_ontology_candidates')

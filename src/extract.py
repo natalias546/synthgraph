@@ -1,21 +1,19 @@
-"""Claude entity/relationship extraction, constrained by the ontology slice.
+"""Older extraction path: Claude pulls entities and relationships out of each paper, limited to the ontology.
 
-Run the whole pipeline from the repo root:
+From the repo root:
     python -m src.extract                          # all PDFs in data/publications/
-    python -m src.extract --papers Smith_2021.pdf  # selected papers
-    python -m src.extract --until structure        # local stages only (no API calls)
-    python -m src.extract --no-live                # replay cached Claude responses only
-Outputs: data/extractions/<paper_id>/<stage>.json and data/graph/ (load with src.load_graph).
+    python -m src.extract --papers Smith_2021.pdf  # just some papers
+    python -m src.extract --until structure        # local steps only, no API calls
+    python -m src.extract --no-live                # only reuse cached responses
+Results go to data/extractions/<paper_id>/ and data/graph/.
 
-  Pass T (optional): transcribe tables from page images (Claude vision); results are
-                     added to the document as citable paragraphs (T0003_1, ...).
-  Pass 1: materials, samples and process history (steps, order, parameters).
-  Pass 2: measurements and property values, linked to pass-1 sample IDs.
-  Pass 3: other entities (applications, ...) and relations from the profile, with
-          rejected candidates kept (Spangher notebook design).
+Passes:
+  T (optional): read tables from page images
+  1: materials, samples and how they were made
+  2: measurements and property values
+  3: everything else (applications, relations), plus rejected candidates
 
-All passes see the SAME document text (so prompt caching works), and the same
-system prompt (rules + ontology glossary). Only the task block changes.
+Every pass gets the same document text and system prompt so prompt caching works.
 """
 from __future__ import annotations
 
@@ -75,9 +73,6 @@ def system_prompt(profile: Profile) -> str:
     return "\n".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Document assembly
-# ---------------------------------------------------------------------------
 def paragraph_header(p: dict, sections: dict) -> str:
     sec = sections.get(p["section_id"], {})
     kind = {"caption": " | caption", "figure": " | figure",
@@ -90,7 +85,7 @@ def paragraph_header(p: dict, sections: dict) -> str:
 
 
 def build_documents(structure: dict, title: str, skip_roles, max_chars: int) -> list[dict]:
-    """Return one or more document chunks (split on section boundaries if too long)."""
+    """Split the document into chunks at section breaks if it's too long."""
     sections = {s["id"]: s for s in structure["sections"]}
     paras = [p for p in structure["paragraphs"] if p["role"] not in skip_roles]
     head = f"PAPER TITLE: {title}\n\n"
@@ -113,15 +108,10 @@ def build_documents(structure: dict, title: str, skip_roles, max_chars: int) -> 
         text = head + "\n\n".join(b for _, _, blocks in ch for b in blocks)
         ids = [p["id"] for _, ps, _ in ch for p in ps]
         out.append({"chunk": i, "text": text, "paragraph_ids": ids, "chars": len(text)})
-    # Do not allow an unusually long section or a single huge paragraph to
-    # bypass the text size budget. Split on source citation boundaries first.
     from .pipeline.chunking import split_document_to_limit
     return [piece for d in out for piece in split_document_to_limit(d, max_chars)]
 
 
-# ---------------------------------------------------------------------------
-# Pass T: tables from page images
-# ---------------------------------------------------------------------------
 def table_pages(structure: dict) -> list[int]:
     pages = set()
     for p in structure["paragraphs"]:
@@ -147,7 +137,7 @@ If there is no data table on the page, return an empty list."""
 
 def run_table_vision(llm: ClaudeExtractor, schemas: dict, pdf_path: Path, structure: dict,
                      paper_id: str, system: str) -> list[dict]:
-    """Return new paragraphs (kind=table_transcription) to append to the structure."""
+    """Turn transcribed tables into paragraphs we can add to the structure."""
     new = []
     for page in table_pages(structure):
         png = render_page_png(pdf_path, page)
@@ -159,7 +149,6 @@ def run_table_vision(llm: ClaudeExtractor, schemas: dict, pdf_path: Path, struct
             text = f"{t['table_label']}. {t['caption']}\n{md}"
             if t["footnotes"]:
                 text += "\nFootnotes: " + " ".join(t["footnotes"])
-            # attach to the section of the caption on that page, if any
             cap = next((p for p in structure["paragraphs"] if p["page"] == page and p["kind"] == "caption"
                         and p.get("caption_of", "").startswith("table")), None)
             sec = cap or next((p for p in structure["paragraphs"] if p["page"] == page), structure["paragraphs"][-1])
@@ -182,10 +171,11 @@ no peak positions, transition temperatures or magnitudes. Say what each panel do
 
 def run_visuals_docling(llm: ClaudeExtractor, schemas: dict, structure: dict, paper_dir: Path, paper_id: str,
                         system: str, table_vision: str = "fallback", figure_vision: bool = False) -> dict:
-    """Claude vision on Docling's crops. Returns {"overrides": {paragraph_id: {...}}, "added": []}.
+    """Run Claude vision on Docling's table and figure crops.
 
-    Tables: re-transcribe the crop when Docling's structure looks broken ("fallback") or always.
-    Figures: optional description of what each panel shows (no numeric readings)."""
+    Tables get re-read when Docling's version looks broken (or always, if set).
+    Figures can get a short description of each panel, without reading off numbers.
+    """
     overrides = {}
     paras = {p["id"]: p for p in structure["paragraphs"]}
     for t in structure.get("tables", []):
@@ -232,9 +222,6 @@ def run_visuals_docling(llm: ClaudeExtractor, schemas: dict, structure: dict, pa
     return {"overrides": overrides, "added": []}
 
 
-# ---------------------------------------------------------------------------
-# Few-shot examples
-# ---------------------------------------------------------------------------
 def load_fewshot(path: Path) -> dict:
     if path and Path(path).exists():
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -249,9 +236,6 @@ def examples_block(fewshot: dict, key: str) -> str:
             "'wrong' shows a tempting mistake and why it is wrong):\n" + json.dumps(ex, ensure_ascii=False, indent=1))
 
 
-# ---------------------------------------------------------------------------
-# Passes 1-3
-# ---------------------------------------------------------------------------
 PASS1_TASK = """TASK (pass 1 of 3): Extract the MATERIALS, SAMPLES and PROCESS HISTORY in this paper.
 Focus on experimental/methods sections, but also check abstract, results, captions and tables for sample definitions and process variations.
 - materials: chemical identity/phase (incl. dopants, precursors, substrates as materials). IDs M1, M2, ...
@@ -259,8 +243,6 @@ Focus on experimental/methods sections, but also check abstract, results, captio
 - process_steps: every step that creates or modifies a sample (IDs PR1, PR2, ...), with order, inputs/outputs and ALL stated parameters. A step's evidence must quote the sentences that state its parameter values (parameters have no evidence of their own).
 Do not extract measurement results in this pass."""
 
-# Model-fitted parameters (e.g. HLN alpha and L_phi) are not direct sensor measurements.
-# Preserve the parameter definition, raw uncertainty notation, and fitted model.
 PASS2_TASK = """TASK (pass 2 of 3): Extract every MEASUREMENT / CHARACTERIZATION and every reported PROPERTY VALUE.
 Link each to sample IDs (or material IDs) from the REGISTRY below; do not create new samples. If a value cannot be tied to a registry sample, leave sample_ids empty and explain in unresolved_notes.
 - One Measurement per (technique, property, sample, condition) value. A technique used without a reported value is still a Measurement with value null.
@@ -297,12 +279,9 @@ REGISTRY (from passes 1-3):
 
 
 def _ask_chunks(llm, label, system, docs, task, schema, paper_id):
-    """Extract citation-safe chunks, recursively splitting on output truncation.
+    """Extract from each chunk, splitting it again if the output gets cut off.
 
-    Text is proactively capped before calls, and each max_tokens failure saves a
-    partial in ClaudeExtractor. Retries are bounded per packet to avoid an
-    uncontrolled sequence of paid calls. An offline replay uses the same labels
-    and exact request hashes, without contacting the provider.
+    Retries are capped so we can't rack up paid calls, and offline replay uses the same request hashes.
     """
     from .pipeline.chunking import bisect_document, split_document_to_limit
     max_chars = getattr(llm, "max_chars_per_call", 15_000)
@@ -334,15 +313,13 @@ def _ask_chunks(llm, label, system, docs, task, schema, paper_id):
                 ask_one(half, budget, depth + 1)
 
     for d in docs:
-        # Keep per-existing-chunk stable identities if it already fits; new
-        # splits are deterministic a/b-suffixed hierarchical chunk IDs.
         for packet in split_document_to_limit(d, max_chars):
             ask_one(packet, {"used": 0})
     return results
 
 
 def _prefix_ids(obj, prefix: str, id_fields=("id",), ref_fields=()):
-    """When a paper is processed in several chunks, make IDs unique per chunk."""
+    """Make IDs unique per chunk when a paper is split up."""
     if not prefix:
         return obj
     for f in id_fields:
@@ -372,7 +349,6 @@ def run_pass1(llm, schemas, system, docs, fewshot, paper_id, profile=None) -> di
             out["process_steps"].append(_prefix_ids(
                 p, pre, ref_fields=("input_ids", "output_sample_ids", "precursor_material_ids", "follows_step_id")))
         out["unresolved_notes"] += r["unresolved_notes"]
-    # Give each parameter a stable ID so relations can point at it (PR2.p1).
     for p in out["process_steps"]:
         for k, prm in enumerate(p["parameters"], 1):
             prm["id"] = f"{p['id']}.p{k}"
@@ -419,14 +395,13 @@ def run_pass3(llm, schemas, system, docs, fewshot, profile, p1, p2, paper_id) ->
     def local_prefixer(pre):
         return lambda ref: pre + ref if pre and isinstance(ref, str) and re.fullmatch(r"(?:X|A|U|CMP)\d+", ref) else ref
 
-    # Call 3a: entities, relations, rejected candidates, unresolved terms.
     runs = _ask_chunks(llm, "pass3_relations", system, docs, task, schemas["relations"], paper_id)
     runs = [(d, snap_classes(r, profile, "relations")) for d, r in runs]
     for d, r in runs:
         pre = f"c{d['chunk']}_" if len(runs) > 1 else ""
         for e in r["entities"]:
             out["entities"].append(_prefix_ids(e, pre))
-        for rel in r["relations"]:  # this chunk's own X# entities need the same prefix
+        for rel in r["relations"]:
             for f in ("subject_id", "object_id"):
                 if pre and re.fullmatch(r"(?:X|A)\d+", rel[f] or ""):
                     rel[f] = pre + rel[f]
@@ -437,7 +412,6 @@ def run_pass3(llm, schemas, system, docs, fewshot, profile, p1, p2, paper_id) ->
         for rejected in r.get("rejected_candidates", []):
             out["rejected_candidates"].append(rejected)
 
-    # Call 3b: applications and comparisons (a separate schema keeps each under the API's grammar limit).
     reg["entities"] = [{"id": e["id"], "name": e["name"], "group": e.get("entity_group")} for e in out["entities"]]
     task_b = PASS3B_TASK.format(registry=json.dumps(reg, ensure_ascii=False, indent=1))
     runs_b = _ask_chunks(llm, "pass3b_applications", system, docs, task_b, schemas["applications_comparisons"], paper_id)
@@ -456,9 +430,6 @@ def run_pass3(llm, schemas, system, docs, fewshot, profile, p1, p2, paper_id) ->
     return out
 
 
-# ---------------------------------------------------------------------------
-# Command line
-# ---------------------------------------------------------------------------
 def main():
     import argparse
 

@@ -1,8 +1,6 @@
-"""Offline, reversible normalization of provider concepts before ontology alignment.
+"""Offline cleanup of the model's terms before ontology matching.
 
-Only *explicit* lexical aliases and grounded source fields can select exact classes.
-This module does not infer scientific truth, modify the ontology, or contact an API.
-The original provider passes remain immutable (called on a deep copy).
+Only explicit aliases and grounded fields can pick an exact class. Works on a copy; the original output isn't changed.
 """
 from __future__ import annotations
 
@@ -21,13 +19,11 @@ _APPLICATION = re.compile(
     r"battery|energy storage|catalysis|photonic(?:s)?|"
     r"quantum dot (?:device|application)|information processing)\b", re.I)
 
-# Only remove parenthetical acronyms if their expansion is actually present;
-# do not silently convert standalone WAL/HLN/RRR/MR abbreviations.
 _ABBREVIATION = re.compile(r"\s*\(\s*[A-Z]{2,6}\s*\)\s*$")
 
 
 def term_variants(term: str, context: str = "") -> list[str]:
-    """Return conservative term variants; expansion must be source-grounded."""
+    """Return careful variants of a term; expansions have to come from the source."""
     original = str(term or "").strip()
     if not original:
         return []
@@ -35,14 +31,11 @@ def term_variants(term: str, context: str = "") -> list[str]:
     cleaned = _ABBREVIATION.sub("", original).strip()
     if cleaned and cleaned != original:
         alternatives.append(cleaned)
-    # An explicitly expanded model acronym may appear between the expansion
-    # and 'model': 'Hikami Larkin Nagaoka (HLN) model'.
     middle = re.sub(r"\s*\(\s*[A-Z]{2,6}\s*\)(?=\s+model\b)", "", original)
     if middle != original:
         alternatives.append(middle.strip())
     if re.search(r"weak[ -]anti[ -]?locali[sz]ation effect$", original, re.I):
         alternatives.append(re.sub(r"\s+effect$", "", original, flags=re.I))
-    # Normalize hyphen/Unicode spacing only after preserving original wording.
     return list(dict.fromkeys(alternatives))
 
 
@@ -55,28 +48,24 @@ def _unique_exact_group(resolver, name: str, groups: tuple[str, ...], context: s
             result = resolver.resolve(term, group, context=context)
             if result["status"] == "exact_match":
                 candidates.append((group, result))
-    # Equivalent variants in the same group are not two independent candidates.
     distinct = {(g, r["matched_iri"]): (g, r) for g, r in candidates}
     return next(iter(distinct.values())) if len(distinct) == 1 else None
 
 
 def _looks_like_application(name: str) -> bool:
-    """Prefer false negatives to falsely asserting an experimental application."""
+    """Better to miss one than to wrongly claim an application."""
     return bool(_APPLICATION.search(str(name or "")))
 
 
 def normalize_extraction(extraction: dict, resolver) -> dict:
-    """Make a reversible, deterministic semantic routing pass over an extraction.
+    """Sort extracted items into the right categories. Returns a copy.
 
-    Returns a copy. Unclear application-like statements become evidence-backed
-    claims rather than invented ontology application nodes.
+    Unclear 'application' statements become evidence-backed claims instead of application nodes.
     """
     data = deepcopy(extraction)
     p1, p2, p3 = data["pass1"], data["pass2"], data["pass3"]
     changes: list[dict] = []
     for sample in p1.get("samples", []):
-        # Source-literal name may be just 'sample', whereas type_term provides
-        # the supported generic specimen type.
         typ = str(sample.get("type_term") or "").strip()
         if typ and typ.casefold() not in {"sample", "specimen"}:
             sample.setdefault("scientific_type_term", typ)
@@ -102,9 +91,6 @@ def normalize_extraction(extraction: dict, resolver) -> dict:
             changes.append({"id": entity.get("id"), "from": original, "to": match[0],
                             "method": "unique_ontology_lexical_hit"})
 
-    # Distinguish actual use cases from a model fit, a measured phenomenon, and
-    # loose explanatory prose. A generated 'application' is not automatically a
-    # real-world application just because the LLM put it in this array.
     remaining = []
     claims = p3.setdefault("non_application_claims", [])
     for app in p3.get("applications", []):

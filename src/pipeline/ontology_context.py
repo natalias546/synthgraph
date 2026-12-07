@@ -1,7 +1,6 @@
-"""Bounded, source-grounded ontology deconstruction for algorithmic preflight.
+"""Breaks recognized terms down into nearby ontology vocabulary, for preflight.
 
-This module suggests vocabulary neighborhoods, not RDF facts or approved OWL classes.
-Only the local resolver may later assign class and relation IRIs. No model calls.
+These are suggestions, not facts or approved classes. Only the resolver assigns IRIs later. No model calls.
 """
 from __future__ import annotations
 
@@ -14,8 +13,6 @@ VERSION = '1.2'
 MAX_SUGGESTED_CLASSES = 3
 MAX_RELATED_TERMS = 6
 MAX_RELATION_HINTS = 5
-# High-specificity scientific noun phrases not always present as exact OWL
-# labels (for example a modifier + plural). These remain lexical hypotheses.
 _INSTRUMENT_MODEL = re.compile(
     r"\b(?:Zeiss|Rigaku|Shimadzu|Quantum\s+Design)\s+[A-Za-z0-9-]+(?:\s+[A-Za-z0-9-]+){0,1}\b", re.I)
 _SOURCE_TARGET = re.compile(
@@ -31,7 +28,7 @@ def _class_name(ontology, iri):
 
 
 def _ancestry(ontology, iri, max_depth=6):
-    """Named asserted ancestors; avoid treating OWL as a full reasoner."""
+    """Named parent classes. We don't try to be a full reasoner."""
     result = {iri: 0}
     queue = [(iri, 0)]
     for current, depth in queue:
@@ -66,8 +63,6 @@ def _ontology_neighborhood(ontology, iri):
     for prop in ontology.properties.values():
         if prop.kind != 'object' or prop.deprecated or not prop.domain or not prop.range:
             continue
-        # Only named-domain/range schema edges touching the candidate or its
-        # ancestors. These are *possible* relationships, never asserted edges.
         outgoing = [(ancestors[domain], target) for domain in prop.domain
                     if domain in ancestors for target in prop.range]
         incoming = [(ancestors[target], domain) for target in prop.range
@@ -75,7 +70,6 @@ def _ontology_neighborhood(ontology, iri):
         for direction, matches in (('outgoing', outgoing), ('incoming', incoming)):
             for distance, other in matches:
                 target_label = _class_name(ontology, other)
-                # Suppress BFO-root boilerplate, which would swamp scientific hints.
                 if (not target_label or normalize(target_label) in {
                     'entity', 'continuant', 'occurrent', 'thing', 'information content entity'}):
                     continue
@@ -93,10 +87,9 @@ def _ontology_neighborhood(ontology, iri):
 
 def build_ontology_term_inventory(structure: dict, candidate_stage: dict, selection: dict,
                                   resolver=None, pass1=None, pass2=None) -> list[dict]:
-    """Deconstruct recognized terms into role, alternative senses and OWL neighbors.
+    """Break terms down into role, other meanings and nearby classes.
 
-    Not an exhaustive scientific NER system: coverage follows the deterministic
-    candidate extractor and the explicit source quantities. Never invent edges.
+    This only covers what the extractor already found. No edges are made up.
     """
     extracted = {e['id'] for e in selection.get('extract', [])}
     if selection.get('full_paper'):
@@ -120,9 +113,6 @@ def build_ontology_term_inventory(structure: dict, candidate_stage: dict, select
         group = cand.get('group') or 'other'
         canonical = cand.get('canonical_term') or term
         expanded_match = None
-        # A document-defined abbreviation may have been assigned the wrong
-        # group by the earlier matcher (e.g. SEM -> property). Recover the
-        # unique *candidate* group from its spelled-out local definition.
         if resolver is not None and normalize(canonical) != normalize(term):
             exact = []
             for possible_group in resolver.entries:
@@ -169,8 +159,6 @@ def build_ontology_term_inventory(structure: dict, candidate_stage: dict, select
             })
             if len(item['possible_meanings']) >= MAX_SUGGESTED_CLASSES:
                 break
-    # Discover specific material-science noun phrases that were absent from
-    # exact ontology matching. A near label is not a class assertion.
     for eid, ev in by_evidence.items():
         sentence = ev.get('sentence', '')
         existing = {(r['scientific_role'], normalize(f))
@@ -192,8 +180,6 @@ def build_ontology_term_inventory(structure: dict, candidate_stage: dict, select
                 singular = re.sub(r'(?i)(compositions|parameters|structures|gaps)$',
                                   lambda m: m.group().lower()[:-1], raw)
                 singular = re.sub(r'(?i)anisotropies$', 'anisotropy', singular)
-                # Keep the scientific head noun: superficial adjective overlap
-                # must not suggest 'surface energy' for 'surface morphology'.
                 head = normalize(singular).split()[-1]
                 hints = [h for h in resolver._suggestions(group, singular, limit=20)
                          if head in normalize(h['label']).split()]
@@ -209,8 +195,6 @@ def build_ontology_term_inventory(structure: dict, candidate_stage: dict, select
                             **neighborhood(iri)})
             rows[key] = item
 
-    # Explicit entities recovered in algorithmic Pass 1/2 can be missing from
-    # the active OWL profile. Preserve their surface spans as *untyped* terms.
     explicit_items = []
     for m in (pass1 or {}).get('materials', []):
         explicit_items.append((m.get('name') or m.get('formula'), 'material'))
@@ -241,8 +225,6 @@ def build_ontology_term_inventory(structure: dict, candidate_stage: dict, select
                     'match_status': 'locally_detected_source_term',
                     'possible_meanings': [], 'candidate_status': 'provisional_not_verified'})
 
-    # Include source quantities even if they are not ontology-label candidates.
-    # The local quantity filter protects chemical formulas such as Ni 3 In 2 S 2.
     from .algorithmic_extraction import _source_quantities
     for eid, ev in by_evidence.items():
         for q in _source_quantities(ev):
@@ -264,7 +246,7 @@ def build_ontology_term_inventory(structure: dict, candidate_stage: dict, select
 
 
 def llm_terms_for_packet(registry: dict, paragraph_ids) -> list[dict]:
-    """Compact surface/ontology context: no sentence, no class/IRI choice for LLM."""
+    """Short context for the model, with no class or IRI choices."""
     allowed = set(paragraph_ids)
     items = []
     for c in registry.get('ontology_term_candidates', []):
@@ -286,14 +268,10 @@ def llm_terms_for_packet(registry: dict, paragraph_ids) -> list[dict]:
                       'possible_meanings': alternatives})
     return items
 
-# v0.9.2: A prompt-local concept dictionary, rather than a repeated OWL
-# neighborhood for every occurrence. The complete inventory above is kept for
-# offline resolution, audit tables, and backward compatibility.
 def compact_terms_for_packet(registry: dict, paragraph_ids) -> dict:
-    """Return shared candidate concepts + source-mention IDs, without OWL IRIs.
+    """Shared candidate concepts plus mention IDs, without IRIs.
 
-    Neighbor lists are included only where the local mapping is ambiguous.
-    This output is context for a model, never a class assertion or OWL schema.
+    Neighbors are only included when the mapping is ambiguous. This is context, not a class assertion.
     """
     import hashlib
     allowed = set(paragraph_ids)
@@ -320,9 +298,6 @@ def compact_terms_for_packet(registry: dict, paragraph_ids) -> dict:
                     {'label': s['label'], 'candidate_kind': s.get('candidate_kind')}
                     for s in senses[:MAX_SUGGESTED_CLASSES]]
             if ambiguous and senses:
-                # Only ambiguity needs one-hop alternatives. Preserve the
-                # scientific context without retransmitting a glossary per
-                # occurrence or requiring the LLM to select a class IRI.
                 c['related_terms'] = list(dict.fromkeys(
                     r.get('term') for s in senses[:MAX_SUGGESTED_CLASSES]
                     for r in s.get('related_terms', []) if r.get('term')))[:3]
@@ -331,9 +306,6 @@ def compact_terms_for_packet(registry: dict, paragraph_ids) -> dict:
                     for h in s.get('relationship_hints', []) if h.get('relationship')))[:3]
             concepts[cid] = c
         else:
-            # Repeated mentions can expose *additional* plausible meanings.
-            # Merge, rather than allowing the first (possibly exact) mention
-            # to erase ambiguity found later in the same paper.
             c = concepts[cid]
             if senses:
                 choices = c.setdefault('possible_meanings', [])
@@ -350,7 +322,6 @@ def compact_terms_for_packet(registry: dict, paragraph_ids) -> dict:
                     c.get('possible_relationships', []) + [h['relationship'] for sense in senses
                     for h in sense.get('relationship_hints', []) if h.get('relationship')]))[:3]
         mentions.append([entry['id'], entry['evidence_id'], cid])
-    # Column names occur once instead of once per source mention.
     return {'concepts': concepts,
             'mention_fields': ['term_id', 'evidence_id', 'concept_id'],
             'mentions': mentions}

@@ -1,4 +1,4 @@
-"""Material participation/production view without invented intermediate products."""
+"""What each material went through and what was made, without inventing in-between products."""
 from collections import defaultdict
 
 def material_history(model):

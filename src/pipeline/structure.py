@@ -1,12 +1,10 @@
-"""Stage 2 — Publication structure: title, sections with roles, paragraphs, captions, tables.
+"""Paper structure: title, sections with roles, paragraphs, captions and tables.
 
-Follows the publication-structure notebook's ideas (typography-relative headings,
-unidentified content kept, every block owned exactly once) in a simpler form.
-Section *roles* drive routing later: process details come from `methods`,
-values from `results` and tables, applications from `abstract`/`introduction`.
+Section roles matter later: process details come from methods, values from results and tables,
+and applications from the abstract and introduction.
 
-Steps: running headers/footers -> title -> headings -> paragraphs -> inferred
-abstract -> coverage check (every ingested block has exactly one owner).
+Steps: headers/footers, title, headings, paragraphs, abstract, then a check that every block
+belongs to exactly one place.
 """
 from __future__ import annotations
 
@@ -35,18 +33,18 @@ ROLE_PATTERNS = [
 NUMBERED = re.compile(r"^(?P<num>(\d+(\.\d+)*|[IVX]+)\.?)\s+(?P<title>[A-Z].{1,120})$")
 CAPTION = re.compile(r"^(?P<kind>fig(?:ure)?s?|table|scheme)\.?\s*(?P<num>S?\d+[a-z]?)\s*[.:|\-–]?\s*", re.I)
 
-MARGIN = 0.08               # top/bottom share of the page where running headers and footers sit
-FURNITURE_MIN_SHARE = 0.3   # ...and the share of pages they must repeat on
+MARGIN = 0.08
+FURNITURE_MIN_SHARE = 0.3
 MIN_ABSTRACT_WORDS = 80
 
 
 def role_for(heading: str) -> str | None:
-    h = re.sub(r"[\x00-\x1f]+", " ", heading).strip()  # control characters some PDFs put between words
+    h = re.sub(r"[\x00-\x1f]+", " ", heading).strip()
     h = re.sub(r"^(\d+(\.\d+)*|[IVX]+)\.?\s+", "", h).strip(" .:").lower()
     for role, pat in ROLE_PATTERNS:
         if re.fullmatch(pat, h):
             return role
-    for role, pat in ROLE_PATTERNS:  # looser: keyword at start, e.g. "Results and discussion of ..."
+    for role, pat in ROLE_PATTERNS:
         if re.match(pat, h) and len(h.split()) <= 8:
             return role
     return None
@@ -68,7 +66,6 @@ def _is_heading(b: dict, body: float) -> bool:
         return False
     if re.match(r"^(doi|https?://|e-?mail|\*|corresponding)", t, re.I) or "@" in t:
         return False
-    # Figure labels and equation pieces ("( b )", "L a R u 3 S i 2", "E =", "(cid:12)") have no real word.
     if not re.search(r"[A-Za-z]{3}", t) or "=" in t or "(cid:" in t:
         return False
     styled = _styled(b, body)
@@ -77,17 +74,13 @@ def _is_heading(b: dict, body: float) -> bool:
     return styled and len(t.split()) <= 14 or numbered or known
 
 
-# ---------------------------------------------------------------------------
-# Steps
-# ---------------------------------------------------------------------------
 def _furniture_key(text: str) -> str:
-    """Running-header identity: page numbers and dates change from page to page, so drop digits."""
+    """Page numbers and dates change between pages, so ignore digits when comparing headers."""
     return re.sub(r"[\d\s]+", " ", clean_text(text)).strip().casefold()
 
 
 def find_furniture(pages: list[dict]) -> list[dict]:
-    """Running headers/footers ("Chemistry of Materials", "pubs.acs.org/cm", page numbers):
-    margin lines that repeat on several pages, plus bare numbers in the margin."""
+    """Running headers and footers: margin lines that repeat on several pages, plus bare page numbers."""
     def in_margin(b, page):
         return b["top"] < MARGIN * page["height"] or b["bottom"] > (1 - MARGIN) * page["height"]
 
@@ -100,8 +93,8 @@ def find_furniture(pages: list[dict]) -> list[dict]:
 
 
 def find_title(pages: list[dict], body: float, skip: set[str]) -> list[dict]:
-    """Title lines: the largest text on page 1 that reads like a title. A lone glyph
-    (a drop cap, a journal logo such as "■") is skipped in favour of the next size down."""
+    """The title is the biggest title-like text on page 1. A single glyph like a drop cap or logo is skipped.
+    """
     first = [b for b in pages[0]["blocks"] if b["kind"] == "line" and b["id"] not in skip] if pages else []
     for size in sorted({b["font_size"] for b in first}, reverse=True):
         if size <= body:
@@ -116,13 +109,11 @@ def find_title(pages: list[dict], body: float, skip: set[str]) -> list[dict]:
 def find_headings(pages: list[dict], body: float, skip: set[str]) -> set[str]:
     """IDs of lines that start a section.
 
-    A run of three or more consecutive styled lines in one font is styled body text
-    (Nature sets the abstract in bold), not a stack of headings; numbered or named
-    headings inside such a run still count.
+    Three or more styled lines in a row are styled body text (Nature puts the abstract in bold),
+    not a pile of headings. Numbered or named headings inside them still count.
     """
     lines = [b for p in pages for b in p["blocks"] if b["kind"] == "line" and b["id"] not in skip]
     ids = {b["id"] for b in lines if _is_heading(b, body)}
-    # Stray glyph fragments (overlays, stamps: "m", "-") must not break a run of body lines.
     lines = [b for b in lines if len(b["text"].strip()) >= 3]
     run: list[dict] = []
     for b in lines + [None]:
@@ -136,7 +127,7 @@ def find_headings(pages: list[dict], body: float, skip: set[str]) -> set[str]:
 
 
 def _continues_heading(prev: dict, b: dict) -> bool:
-    """A heading wrapped onto a second line: same style and flow, directly below, no number or role of its own."""
+    """A heading that wrapped onto a second line."""
     t = b["text"].strip()
     return (_same_style(prev, b) and prev["_page"] == b["_page"] and prev["flow"] == b["flow"]
             and 0 <= b["top"] - prev["bottom"] < 0.6 * b["font_size"]
@@ -151,8 +142,9 @@ def _heading_level(t: str) -> int:
 
 
 def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) -> tuple[list[dict], list[dict]]:
-    """Walk the blocks in reading order, opening a section at each heading and
-    splitting running text into paragraphs, captions and tables."""
+    """Go through the blocks in order, starting a section at each heading and splitting text into
+    paragraphs, captions and tables.
+    """
     sections = [{"id": "SEC00", "heading": "(front matter)", "role": "front_matter", "level": 0,
                  "page_start": 1, "page_end": 1, "line_ids": []}]
     paragraphs: list[dict] = []
@@ -176,7 +168,7 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
                     "line_ids": [b["id"] for b in buf],
                 })
                 pages_in = sorted({b["_page"] for b in buf})
-                if len(pages_in) > 1:  # per-page pieces of a paragraph that crosses a page break
+                if len(pages_in) > 1:
                     paragraphs[-1]["page_texts"] = [
                         {"page": pg, "text": join_lines([b["text"] for b in buf if b["_page"] == pg])}
                         for pg in pages_in]
@@ -192,7 +184,7 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
     for page in pages:
         for b in page["blocks"]:
             if b["id"] in skip:
-                continue  # title and running headers; prev is kept so paragraphs continue across pages
+                continue
             b = dict(b, _page=page["page"])
             if b["id"] in headings and last_heading and _continues_heading(last_heading, b):
                 current["heading"] = clean_text(current["heading"] + " " + b["text"].strip())
@@ -213,7 +205,6 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
                 continue
             t = b["text"].strip()
             if t.lower().startswith("abstract") and current["role"] == "front_matter" and len(t.split()) > 3:
-                # Inline "Abstract: ..." without a separate heading; the line itself stays body text.
                 flush()
                 open_section("Abstract", "abstract", 1, page["page"], [])
             elif b["id"] in headings:
@@ -221,8 +212,6 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
                 role = role_for(t)
                 level = _heading_level(t)
                 if role is None:
-                    # Unknown heading: a subsection inherits its parent's role; a new top-level
-                    # heading before the abstract stays front matter; otherwise "other".
                     if current["role"] == "front_matter":
                         role = "front_matter"
                     elif level > 1 or current["role"] in ("methods", "results", "supplementary"):
@@ -234,7 +223,6 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
                 continue
             current["page_end"] = page["page"]
             cm = CAPTION.match(t)
-            # "Fig. 3 shows ..." in body text is not a caption: require a separator, smaller font or bold label.
             starts_caption = bool(cm) and (
                 b["font_size"] < body * 0.97 or b["bold_ratio"] > 0.05
                 or bool(re.match(r"^(fig(?:ure)?s?|table|scheme)\.?\s*S?\d+[a-z]?\s*[.:|]", t, re.I))
@@ -252,9 +240,9 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
                 elif same_flow and ended and indent:
                     new_par = True
                 elif not same_flow and re.search(r"[.?!]$", prev["text"].strip()):
-                    new_par = True  # column/page break at a sentence end
+                    new_par = True
                 elif buf_kind == "caption" and abs(b["font_size"] - buf[0]["font_size"]) > 0.6:
-                    new_par = True  # caption ended, body text resumes
+                    new_par = True
             if new_par:
                 flush()
             if starts_caption:
@@ -266,8 +254,7 @@ def segment(pages: list[dict], body: float, skip: set[str], headings: set[str]) 
 
 
 def infer_abstract(sections: list[dict], paragraphs: list[dict]) -> dict | None:
-    """Nature-style papers have no "Abstract" heading. If none was found, the first long,
-    sentence-like front-matter paragraph on pages 1-2 becomes the abstract (flagged inferred)."""
+    """Nature-style papers have no "Abstract" heading, so use the first long paragraph on pages 1-2."""
     if any(s["role"] == "abstract" for s in sections):
         return None
     p = next((p for p in paragraphs if p["role"] == "front_matter" and p["kind"] == "text" and p["page"] <= 2
@@ -278,7 +265,6 @@ def infer_abstract(sections: list[dict], paragraphs: list[dict]) -> dict | None:
            "page_start": p["page"], "page_end": p["page_end"], "line_ids": [], "inferred": True}
     sections.insert(next(i for i, s in enumerate(sections) if s["id"] == p["section_id"]) + 1, sec)
     p["section_id"], p["role"] = sec["id"], "abstract"
-    # Whatever follows an unheaded abstract is body text, even before the first named heading.
     later = paragraphs[paragraphs.index(p) + 1:]
     later_sections = {q["section_id"] for q in later}
     for s in sections:
@@ -291,7 +277,7 @@ def infer_abstract(sections: list[dict], paragraphs: list[dict]) -> dict | None:
 
 
 def check_coverage(pages: list[dict], owned: list[list[str]]) -> dict:
-    """Every ingested block must have exactly one owner; otherwise text was lost or duplicated."""
+    """Every block should belong to exactly one place, otherwise text got lost or duplicated."""
     counts = Counter(i for ids in owned for i in ids)
     blocks = [b["id"] for p in pages for b in p["blocks"]]
     missing = [i for i in blocks if counts[i] == 0]
@@ -303,7 +289,6 @@ def check_coverage(pages: list[dict], owned: list[list[str]]) -> dict:
     return {"blocks": len(blocks), "complete": True}
 
 
-# ---------------------------------------------------------------------------
 def build_structure(ingested: dict) -> dict:
     body = ingested["body_font_size"]
     pages = ingested["pages"]
@@ -316,7 +301,6 @@ def build_structure(ingested: dict) -> dict:
     sections, paragraphs = segment(pages, body, skip, find_headings(pages, body, skip))
     abstract = infer_abstract(sections, paragraphs)
 
-    # Caption metadata (figure/table number) for later linking.
     for p in paragraphs:
         if p["kind"] == "caption":
             m = CAPTION.match(p["text"])

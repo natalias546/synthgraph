@@ -1,8 +1,7 @@
-"""Orchestrator: runs the stages for each paper, saving data/extractions/<paper_id>/<stage>.json.
+"""Runs the pipeline stages for each paper and saves data/extractions/<paper_id>/<stage>.json.
 
-A stage is skipped when its saved output was produced from the same inputs
-(fingerprint). Claude responses are additionally cached by exact request, so a
-re-run never pays twice for the same call.
+A stage is skipped if its saved output came from the same inputs. Claude responses are also cached
+by exact request, so re-running never pays twice for the same call.
 """
 from __future__ import annotations
 
@@ -29,9 +28,8 @@ from .pre_llm_review import (make_candidates, read_or_create_review, reviewed_se
                              review_summary, approved_documents, apply_reviewed_mappings, refresh_review, ReviewRequired)
 from .validate import validate_paper
 
-PIPELINE_VERSION = "0.9.4-result-clauses-2"  # legacy stage keys retained; avoid re-paying for cached requests
-RDF_FIRST_VERSION = "1.6.0"  # source-grounded reconciliation, optional overrides, selective escalation
-# The Docling conversion is unchanged; reuse the v0.8.1 ingest cache.
+PIPELINE_VERSION = "0.9.4-result-clauses-2"
+RDF_FIRST_VERSION = "1.6.0"
 INGEST_CACHE_VERSION = "0.8.1"
 STAGES = ["ingest", "structure", "pre_llm_candidates", "human_review", "algorithmic_registry", "visuals", "pass1", "pass2", "preflight", "pass3", "context_reconcile", "semantic_escalation", "ontology_resolve", "validate", "post_llm_review", "resolve", "materials_link"]
 
@@ -44,8 +42,6 @@ class Pipeline:
         if cfg.parser not in ("docling", "pdfplumber"):
             raise ValueError(f"parser must be 'docling' or 'pdfplumber', not {cfg.parser!r}")
 
-    # The ontology and Claude client load on first use, so parsing (until="structure")
-    # runs without an ontology file or API key.
     @cached_property
     def ontology(self):
         if self.cfg.ontology_file is None:
@@ -63,7 +59,7 @@ class Pipeline:
 
     @cached_property
     def ontology_resolver(self):
-        """Local vocabulary matcher: no API calls, no changes to the OWL ontology."""
+        """Local term matcher. No API calls and no changes to the ontology."""
         return OntologyResolver(self.profile)
 
     @cached_property
@@ -87,16 +83,15 @@ class Pipeline:
 
     @property
     def docling(self):
-        """One Docling converter per Pipeline (its models load once, on first use)."""
+        """One Docling converter per pipeline; its models load the first time it's used."""
         if self._docling is None:
             from .docling_ingest import DoclingParser
             self._docling = DoclingParser(self.cfg.docling)
         return self._docling
 
-    # ------------------------------------------------------------------
     @cached_property
     def mp_lookup(self) -> MPLookup:
-        """Materials Project formula search (cached under data/cache/mp/). Key: MP_API_KEY in .env."""
+        """Materials Project search (cached in data/cache/mp/). Needs MP_API_KEY in .env."""
         load_env(self.cfg.project_root)
         return MPLookup(self.cfg.cache_dir / "mp", db_version=self.cfg.mp_db_version,
                         allow_live=self.cfg.mp_allow_live)
@@ -107,7 +102,7 @@ class Pipeline:
                       key=lambda p: p.name.lower())
 
     def find_papers(self, names) -> list[Path]:
-        """Resolve file names (or stems / paper IDs) to PDFs anywhere under data/publications/."""
+        """Find PDFs by file name, stem or paper ID."""
         all_pdfs = self.papers()
         out, missing = [], []
         for n in names:
@@ -118,7 +113,7 @@ class Pipeline:
         return out
 
     def update_checksums(self) -> dict:
-        """Record SHA-256 of every file in data/publications/ in checksums.json (relative paths as keys)."""
+        """Save a SHA-256 of every file in data/publications/ to checksums.json."""
         path = self.cfg.checksums_file
         current = read_json(path) if path.exists() and path.read_text(encoding="utf-8").strip() else {}
         for f in sorted(self.cfg.papers_dir.rglob("*")):
@@ -140,7 +135,6 @@ class Pipeline:
             "papers": [{"paper_id": paper_id_from_filename(p), "file": p.name, "sha256": sha256_file(p)} for p in papers],
         }
 
-    # ------------------------------------------------------------------
     def run_paper(self, pdf: Path, until: str = "resolve", force: tuple = ()) -> dict:
         pid = paper_id_from_filename(pdf)
         store = StageStore(self.cfg.outputs_dir, pid)
@@ -173,10 +167,7 @@ class Pipeline:
             if stop_at < 1:
                 return out
             st, fp_st = stage("structure", {"up": fp_ing, "quantity_grammar": 11}, lambda: enrich_structure(build_structure(ing)))
-        # Flat reading-order list for the LLM notebooks (same shape as the old text pass).
         write_observations(st, store.dir / "observations.json")
-        # Source-level RDF is provisional: never add unverified axis/fit guesses
-        # to the curated Neo4j graph by mistake.
         write_source_rdf(st, store.dir / "source_records.ttl", pid)
         if stop_at < STAGES.index("pre_llm_candidates"):
             return out
@@ -190,9 +181,6 @@ class Pipeline:
             try:
                 review = read_or_create_review(review_path, st, candidates)
             except ReviewRequired:
-                # Safe preflight repair: preserve the old file, generate a new
-                # pending manifest and candidate proposals. NO old approvals
-                # can reach a paid stage without explicit confirmation.
                 refresh = refresh_review(review_path, st, candidates, self.ontology_resolver)
                 review = refresh["review"]
             out["human_review"] = {"path": str(review_path), "summary": review_summary(review, candidates)}
@@ -200,8 +188,6 @@ class Pipeline:
             out["human_review"] = {"skipped": True, "reason": "Config.pre_llm_review is False (full paper sent)"}
         if stop_at < STAGES.index("algorithmic_registry"):
             return out
-        # Prepare deterministic, evidence-only Pass 1/2 records before paid calls.
-        # This stage is part of preflight and is available in the notebook.
         selection = self._selection(st, candidates, review_path)
         if self.cfg.extraction_mode == "algorithmic":
             from .algorithmic_extraction import build_algorithmic_registry
@@ -216,7 +202,6 @@ class Pipeline:
                 lambda: {"skipped": True, "mode": "four_pass"})
         if stop_at < STAGES.index("visuals"):
             return out
-        # Select primary source text automatically (with explicit exclusions); paid vision stays opt-in.
         full_paper = selection.get("full_paper", False)
         approved_visuals = set(selection["approved_visuals"])
         if self.cfg.extraction_mode == "algorithmic":
@@ -224,7 +209,6 @@ class Pipeline:
             vision_system = CONTEXT_SYSTEM
         else:
             vision_system = self.system
-        # A visual crop must be opted in by its source paragraph ID.
         relevant_tables = [t for t in st.get("tables", []) if t.get("paragraph_id") in approved_visuals]
         relevant_figures = [f for f in st.get("figures", []) if f.get("paragraph_id") in approved_visuals]
 
@@ -375,8 +359,6 @@ class Pipeline:
                 lambda: {"extraction": p3, "skipped": True})
         if stop_at < STAGES.index("semantic_escalation"):
             return out
-        # Additional paid semantic clarification is OFF by default. Even when
-        # enabled it is bounded and does not rewrite the original provider reply.
         if self.cfg.extraction_mode == "algorithmic" and self.cfg.allow_semantic_escalation:
             from .semantic_escalation import run_semantic_escalation
             from .context_reconcile import reconcile_context
@@ -435,8 +417,6 @@ class Pipeline:
             return out
         if self.cfg.extraction_mode == 'algorithmic':
             from .post_llm_review import build_post_llm_manifest
-            # Save mapping dependencies in a separate machine artifact;
-            # mapping_decisions.json remains an explicit, independent overlay.
             old_mapping_manifest = store.load('post_llm_review')
             manifest, fp_manifest = stage('post_llm_review',
                 {'up': fp_val, 'decisions': decisions_hash},
@@ -467,14 +447,11 @@ class Pipeline:
                 store_v2 = merge_validated_facts(pid, preflight, legacy, st,
                                                  context_output=reconciled_extraction,
                                                  resolved=resolved)
-                # Every statement, not just LLM-amended relationships, receives
-                # a local post-merge ontology attempt against the active OWL.
                 store_v2 = resolve_unified_statements(
                     store_v2, self.ontology_resolver, proposals=gap_proposals,
                     registry_path=self.cfg.resolution_dir / 'ontology_mapping_registry.json',
                     structure=st, auto_resolve=self.cfg.auto_ontology_resolution)
                 merged_gaps = cluster_gaps(store_v2, self.ontology_resolver)
-                # Previous notebook queries are supported during migration.
                 store_v2['facts'] = legacy['facts']
                 store_v2['canonical_fact_ids'] = legacy['canonical_fact_ids']
                 resolved['fact_store'] = consolidate_store(store_v2,
@@ -519,9 +496,6 @@ class Pipeline:
                         store.dir / 'validated_graph.ttl',
                         self.cfg.project_root / 'ontology' / 'preflight_statement_shapes.ttl'))
                 self._write_publication_manifest(pid, store.dir, facts)
-        # Optional enrichment: link materials to Materials Project entries (computed reference data;
-        # no Claude call). Runs when cfg.mp_link is set, or when asked for with until="materials_link".
-        # A lookup failure is recorded per material, never raised.
         if self.cfg.mp_link or until == "materials_link":
             stage("materials_link", {"up": fp_res, "mp": self.mp_lookup.fingerprint()},
                   lambda: link_paper(final, st, self.mp_lookup))
@@ -537,10 +511,9 @@ class Pipeline:
         return out
 
     def recompute_local_mappings(self, paper_id: str) -> dict:
-        """Revalidate changed mappings from SAVED passes, with no model client or PDF parsing.
+        """Recheck mappings from saved results, without calling Claude or parsing PDFs.
 
-        This safe path never invokes run_paper(), _ask_chunks(), or Claude.
-        Use after editing mapping_decisions.json or updating the active OWL.
+        Use after editing mapping_decisions.json or updating the ontology.
         """
         if self.cfg.extraction_mode != 'algorithmic':
             raise ValueError('Mapping-only recomputation is supported in algorithmic mode')
@@ -630,7 +603,6 @@ class Pipeline:
             from .ontology_gap_llm import propose_gap_mappings, apply_approved_registry
             saved_proposals = read_json(store.dir / 'preflight' / 'ontology_mapping_proposals.json') \
                 if (store.dir / 'preflight' / 'ontology_mapping_proposals.json').exists() else None
-            # Never make provider calls from recompute_local_mappings().
             memory_proposals = propose_gap_mappings(gaps, self.ontology_resolver, st,
                 self.cfg.resolution_dir / 'ontology_mapping_registry.json',
                 enable_llm=False, paper_id=paper_id,
@@ -691,8 +663,9 @@ class Pipeline:
                 'llm_calls': 0, 'recalculation': 'local_only'}
 
     def _selection(self, st, candidates, review_path) -> dict:
-        """What Claude may read. With Config.pre_llm_review off: the whole paper and every table/figure crop
-        (table_vision/figure_vision still apply). With it on: automatically selected evidence (explicit exclusions honored), and opted-in crops."""
+        """What Claude is allowed to read. Without pre_llm_review: the whole paper and all crops.
+        With it: the selected evidence and opted-in crops.
+        """
         if not self.cfg.pre_llm_review:
             visuals = [x["paragraph_id"] for x in st.get("tables", []) + st.get("figures", [])
                        if x.get("paragraph_id")]
@@ -708,8 +681,7 @@ class Pipeline:
         return approved_documents(st, selection, self.cfg.max_chars_per_call)
 
     def _llm_inputs(self, st, vis, selection):
-        """Paragraphs (with table/figure vision applied), the documents sent to Claude, and the fingerprint
-        inputs of the Claude passes."""
+        """Paragraphs, the documents sent to Claude, and the inputs used for fingerprints."""
         from collections import defaultdict
         cues = defaultdict(set)
         for ev in st.get("semantic_evidence", []):
@@ -717,10 +689,8 @@ class Pipeline:
         paragraphs = [{**p, **vis["overrides"].get(p["id"], {}),
                        "scientific_cues": sorted(cues[p["id"]])} for p in st["paragraphs"]] + vis["added"]
         docs = self._documents(st, paragraphs, selection)
-        if selection.get("full_paper"):  # vision transcriptions are already in the full document
+        if selection.get("full_paper"):
             return paragraphs, docs, self._llm_fp(docs, selection)
-        # Transcriptions from explicitly approved vision assets may supplement
-        # the source sentence packets; they are never silently included.
         visual_paragraphs = [p for p in paragraphs if p.get("text_source") == "claude_vision"
                              and p["id"] in selection["approved_visuals"]]
         visual_paragraphs += [p for p in vis.get("added", []) if p.get("provenance") == "claude_vision"]
@@ -750,11 +720,8 @@ class Pipeline:
                 "schemas": sha256_json({k: v.model_json_schema() for k, v in self.schemas.items()})}
 
     def _pass_saved(self, pid, st, passes, selection=None) -> bool:
-        """True only when the exact reviewed input and output-stage hashes match."""
+        """True only if the reviewed input and output hashes match exactly."""
         if self.cfg.extraction_mode == "algorithmic":
-            # The existing four-pass cache-chain cannot certify a two-call run.
-            # Conservatively estimate a fresh extraction; cache mechanisms still
-            # skip actual repeated stages through their exact fingerprints.
             return False
         store = StageStore(self.cfg.outputs_dir, pid)
         if selection is None:
@@ -785,13 +752,9 @@ class Pipeline:
 
     def estimate_cost_from_preflight(self, package: dict, until: str = "resolve",
                                      show: bool = True) -> dict:
-        """Price the EXACT reviewed text packets previewed by the notebook.
+        """Estimate the cost of the exact text packets shown in the notebook.
 
-        package = {paper_id, structure, selection, documents}, where documents
-        is transmission_tables(...)["packets_raw"]. Do not rerun preflight or
-        silently skip a saved extraction: this is a fresh-run cost projection.
-        Uses only local token approximations and saved usage; no API
-        calls of any kind (including token-counting) are made.
+        This is a fresh-run estimate from local token counts. No API calls at all.
         """
         from . import cost
         pid = package["paper_id"]
@@ -802,8 +765,6 @@ class Pipeline:
                 not isinstance(d, dict) or not isinstance(d.get("text"), str)
                 for d in docs):
             raise ValueError("Preflight package must contain nonempty raw text packets")
-        # Guard against a notebook where the review was changed after the table
-        # was built, or packets were accidentally edited/reordered in memory.
         expected = self._documents(st, st["paragraphs"], selection)
         if [d["text"] for d in expected] != [d["text"] for d in docs]:
             raise ValueError("Preflight package no longer matches the selected evidence; "
@@ -950,13 +911,11 @@ class Pipeline:
         return result
 
     def estimate_cost(self, papers=None, until="resolve", show=True) -> dict:
-        """What the Claude stages up to `until` would cost, before calling anything. With
-        Config.pre_llm_review on, automatically selected text and explicitly opted-in vision are counted."""
+        """Estimate what the Claude stages up to `until` would cost, before calling anything."""
         from . import cost
         stop = STAGES.index(until)
         passes = (2 if stop >= STAGES.index("pass3") else 0) if getattr(self.cfg, "extraction_mode", "four_pass") == "algorithmic" \
             else max(0, min(3, stop - STAGES.index("visuals")))
-        # With review on, fail closed for the complete batch before contacting token-counting APIs.
         approved = []
         for pdf in papers or self.papers():
             pid = paper_id_from_filename(pdf)
@@ -1096,8 +1055,8 @@ class Pipeline:
         return result
 
     def check_schemas(self, until="resolve", show=True) -> dict:
-        """Confirm the API accepts every output schema the stages up to `until` will send (a few tokens each;
-        a schema that passed before is remembered). Raises SchemaTooComplex naming any refused schema."""
+        """Check that the API accepts every output schema we'll send. Raises SchemaTooComplex if one is refused.
+        """
         stop = STAGES.index(until)
         names = []
         if stop >= STAGES.index("visuals"):
@@ -1128,15 +1087,12 @@ class Pipeline:
         return status
 
     def run_all(self, until="resolve", force=(), papers=None, stop_on_error=False, max_cost_usd=None) -> dict:
-        """Run the stages for each paper. Before the first Claude call, the cost estimate is printed;
-        with max_cost_usd (argument or Config), the run stops if the high estimate is above it."""
+        """Run the stages for each paper. The cost estimate is printed first, and the run stops if it's above max_cost_usd.
+        """
         results, errors = {}, {}
         self.update_checksums()
         if STAGES.index(until) >= STAGES.index("visuals"):
             from .cost import CostLimitExceeded
-            # Resolve source-selection manifests without constructing an LLM
-            # client or contacting any token-counting API. Only after source selection
-            # should schema checks/cost estimation reach model infrastructure.
             est = self.estimate_cost(papers, until)
             if self.cfg.allow_live_calls and est.get('calls', 0) > 0:
                 self.check_schemas(until)
@@ -1156,13 +1112,11 @@ class Pipeline:
                     raise
         return {"results": results, "errors": errors}
 
-    # ------------------------------------------------------------------
     def link_materials(self, results: dict, force: bool = False) -> dict:
-        """Run only the materials_link stage for papers that already have a saved `resolve` output.
+        """Run only the Materials Project step for papers that already have a `resolve` output.
 
-        Nothing earlier is re-run and no Claude call is made, so this is safe on a finished batch
-        (e.g. after load_results). Uses the same fingerprint as run_paper, so both share one saved
-        stage. Updates `results` in place and returns it."""
+        Nothing else re-runs and there are no Claude calls. Updates `results` in place.
+        """
         for pid, r in results.items():
             res, st = r.get("resolve"), r.get("structure")
             if not res or not st:
@@ -1176,7 +1130,7 @@ class Pipeline:
         return results
 
     def _write_publication_manifest(self, paper_id, directory, fact_store):
-        """Auditable hand-off: report first, then export/publish. No DB connection."""
+        """Write the report first, then export. No database connection."""
         directory=Path(directory)
         from .io_utils import sha256_file
         report=directory/'scientific_fact_store.md'
@@ -1202,11 +1156,7 @@ class Pipeline:
 
     def publish_neo4j(self, out_dir: Path | None = None, *, dry_run: bool = True,
                       uri=None, user=None, password=None, database=None, driver=None) -> dict:
-        """Explicit Neo4j publication from a prior Pipeline.export() call.
-
-        dry_run=True requires no Neo4j installation or credentials. The review
-        report and unified store must exist for every paper in the package.
-        """
+        """Publish an earlier export to Neo4j. dry_run=True doesn't need Neo4j at all."""
         from .neo4j_publisher import publish_graph
         out_dir=Path(out_dir or self.cfg.graph_dir)
         manifest=out_dir/'publication_manifest.json'
@@ -1232,19 +1182,17 @@ class Pipeline:
                              database=database,dry_run=dry_run,driver=driver)
 
     def export(self, results: dict, out_dir: Path | None = None, prune_classes=True) -> dict:
-        """Write data/graph/: nodes.jsonl, relationships.jsonl, graph.ttl, review_queue.csv,
-        ontology_gaps.csv, run_manifest.json."""
+        """Write data/graph/: nodes, relationships, graph.ttl, review queue, ontology gaps and a run manifest.
+        """
         out_dir = Path(out_dir or self.cfg.graph_dir)
         resolved = {pid: r["resolve"] for pid, r in results.items() if "resolve" in r}
         links = {pid: r["materials_link"] for pid, r in results.items() if r.get("materials_link")}
-        # Verify that the readable report still corresponds to the same store
-        # finalized by the pipeline, before generating a database package.
         review_hashes={}
         readiness_reports={}
         for pid,res in resolved.items():
             store_data=res.get('fact_store') or {}
             if store_data.get('statements') is None:
-                continue  # legacy four-pass behavior remains supported
+                continue
             directory=self.cfg.outputs_dir/pid
             manifest_path=directory/'publication_manifest.json'
             if not manifest_path.exists():
@@ -1277,8 +1225,6 @@ class Pipeline:
             info = gb.write(destination)
             info["rdf_triples"] = gb.write_turtle(destination / "graph.ttl")
             return info
-        # The canonical graph contains only mechanically auto-accepted assertions.
-        # They remain unverified scientific facts; reviewed/provisional claims are segregated.
         info = graph_for(("auto_accepted",), out_dir)
         candidate_dir = out_dir / "candidates"
         info["candidate_graph"] = graph_for(("candidate_accepted", "needs_review"), candidate_dir)
@@ -1302,7 +1248,7 @@ class Pipeline:
 
 
 def load_results(outputs_dir: Path) -> dict:
-    """Reload saved stage outputs (e.g. in a fresh session) without running anything."""
+    """Load saved stage outputs without running anything."""
     res = {}
     for d in sorted(Path(outputs_dir).iterdir()):
         if d.is_dir() and not d.name.startswith("_"):

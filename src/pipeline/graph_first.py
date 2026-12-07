@@ -1,8 +1,7 @@
-"""Native, schema-governed scientific property graph (no per-paper RDF/OWL lookup).
+"""Builds the paper's property graph straight from the schema (no OWL lookups per paper).
 
-All assertions have one identity and an evidence-backed validation decision.
-OWL is generated separately from the schema for interoperability, never used
-as a prerequisite for representing a paper's scientific findings.
+Every assertion has one ID and a validation decision backed by evidence. OWL is generated
+separately for sharing and isn't needed to represent the paper's findings.
 """
 from __future__ import annotations
 
@@ -84,10 +83,9 @@ _REPORTED_RESULT = re.compile(
 
 
 def _seed_registry(paper_id, structure):
-    """Generic fallback candidates, no paper-, property-, or model-specific names.
+    """General fallback candidates, nothing specific to a paper or property.
 
-    Evidence-bound scientific clauses may identify a measured result.  All
-    other quantities, including applied-field settings, remain unassigned.
+    Only clauses tied to evidence can give a measured result; other numbers, like applied fields, stay unassigned.
     """
     from .scientific_role_parser import infer_measurement_property,interpret_measurement_event
     from .scientific_context import quantities
@@ -122,8 +120,6 @@ def _seed_registry(paper_id, structure):
                     'material_ids':mids,'sample_ids':[],
                     'scientific_role':{'role':'measured_result','basis':['explicit_value_of_property_grammar']}})
                 continue
-        # A measurement event can exist with *only* experimental conditions;
-        # it is never reclassified as a numerical result.
         if re.search(r'\b(?:measurement|measured|curves?|plot|spectroscopy)\b',text,re.I):
             parsed=interpret_measurement_event(text,quantities(text))
             prop=parsed.get('measured_property')
@@ -157,11 +153,7 @@ def _edge(src,typ,dst,eids,proof,origin='algorithmic',attrs=None,source_ids=None
 
 
 def native_from_semantic_graph(paper_id,semantic_graph,structure,schema=None):
-    """Convert existing generic source graph; not ontology-dependent.
-
-    Legacy ontology IRIs are intentionally dropped; they may be retained in
-    source audit input but never determine publication eligibility.
-    """
+    """Convert the existing source graph. Old ontology IRIs are dropped here."""
     schema=schema or load_graph_schema()
     evidence=_evidence(structure)
     nodes={}; edges={}; diagnostics=[]
@@ -217,8 +209,6 @@ def native_from_semantic_graph(paper_id,semantic_graph,structure,schema=None):
         attrs=raw.get('attributes') or {}
         proof=raw.get('parsing_proof') or 'candidate_unverified'
         origin=raw.get('source_origin') or 'algorithmic'
-        # A measurement yields an observation; its numerical value belongs to
-        # that observation, never directly to a measurement activity.
         if role=='has_result' and nodes[left]['type']=='Measurement' and nodes[right]['type']=='Value':
             obsid=_key('OBS_',paper_id,left,right,tuple(ids))
             nodes[obsid]=_node(obsid,'Observation','Reported measurement value',ids,
@@ -250,15 +240,11 @@ def native_from_semantic_graph(paper_id,semantic_graph,structure,schema=None):
                                 'evidence_ids':ids})
             continue
         e=_edge(left,typ,right,ids,proof,origin,attrs,source_ids=[raw.get('id')]);edges[e['id']]=e
-    # Recognize commercial products without turning model designations into compounds.
     for eid,ev in evidence.items():
         for p in extract_product_mentions(ev['sentence']):
             nid=_key('PRODUCT_',paper_id,p['label'].casefold())
             if nid not in nodes:nodes[nid]=_node(nid,'Product',p['label'],[eid],{'product_role':p['role']})
             else:nodes[nid]['evidence_ids']=sorted(set(nodes[nid]['evidence_ids'])|{eid})
-    # Link only evidence actually used by scientific graph assertions.
-    # Every scientific activity and observation receives an auditable source
-    # edge; arbitrary background sentences do not become Neo4j graph nodes.
     used=set(x for e in edges.values() for x in e['evidence_ids'])
     pn=_key('PUB_',paper_id)
     if used:
@@ -293,11 +279,10 @@ def native_from_semantic_graph(paper_id,semantic_graph,structure,schema=None):
 
 
 def build_native_graph(paper_id,structure,*,registry=None,extra_semantic_graph=None,schema=None,paragraph_report=None):
-    """Create one candidate graph using existing general parser and optional graph amendments."""
+    """Build one candidate graph from the parser output and any amendments."""
     from .scientific_semantic_graph import build_scientific_semantic_graph
     schema=schema or load_graph_schema()
     seed=registry or _seed_registry(paper_id,structure)
-    # resolver=None is intentional: graph labels do not require OWL IRIs.
     if paragraph_report is not None:
         paragraph_report=deepcopy(paragraph_report)
         paragraph_report['extended_schema']=all(r in schema['relationships'] for r in ('HAS_STEP','PRECEDES','DERIVED_FROM'))
@@ -324,8 +309,6 @@ def _proof_supported(edge,source_sentence):
     proof=edge.get('parsing_proof','')
     if proof in ('','candidate_unverified','source_record_link','generic_passive_cue_unverified'):
         return False
-    # Grammar, explicit text, and source-structured table record proofs are
-    # independently observable; confidence or model agreement is not proof.
     return proof.startswith(('explicit_','literal_','same_clause_','same_sentence_',
            'source_table_','single_clause_','locally_explicit_',
            'derived_from_explicit_','source_grounded_','provenance_record',
@@ -334,10 +317,9 @@ def _proof_supported(edge,source_sentence):
 
 
 def validate_native_graph(graph,schema=None,decisions=None):
-    """Validate relationships first, derive publication from graph decisions.
+    """Validate relationships first, then decide what gets published.
 
-    A decision may explicitly exclude a disputed extraction with a reason; it
-    cannot override type/evidence failures or force canonical publication.
+    A decision can exclude a disputed item with a reason, but can't override failed checks.
     """
     schema=schema or load_graph_schema()
     if graph.get('schema_fingerprint')!=schema['fingerprint']:
@@ -366,8 +348,6 @@ def validate_native_graph(graph,schema=None,decisions=None):
             if value is None or not any(str(value).strip().replace('−','-') in evidence[x]['sentence'].replace('−','-')
                                         for x in ids if x in evidence):
                 errors.append('numeric_value_not_literal_in_source')
-        # Unverified previous claims, citations, or interpreted causality are never
-        # promoted just because their labels fit this graph schema.
         if typ=='PREVIOUS_OBSERVATION':errors.append('prior_observation_needs_source_comparison')
         bundle=(e.get('attributes') or {}).get('evidence_bundle')
         if e.get('parsing_proof')=='explicit_paragraph_local_candidate':
@@ -383,9 +363,6 @@ def validate_native_graph(graph,schema=None,decisions=None):
                 errors.append('contextual_relation_requires_review')
         if e.get('extraction_origin')=='llm':
             errors.append('llm_relation_not_independently_verified')
-        # Qualified, conditional and negated *physical* relationships are not
-        # published as unqualified findings. Their source-grounded claim node
-        # is an independently publishable attributed statement instead.
         attached=[nodes[x] for x in e.get('claim_ids',[]) if x in nodes and nodes[x]['type']=='ScientificClaim']
         qualified=(typ not in ('CITES','CITED_WORK','REFERS_TO','CAPTION_OF','DESCRIBES',
                                'ABOUT','HAS_INTERPRETATION','SUPPORTED_BY','FROM_PUBLICATION')
@@ -399,9 +376,6 @@ def validate_native_graph(graph,schema=None,decisions=None):
                 e['status']='excluded';e['blockers']=[]
                 e['verification']={'decision':'excluded','reason':decision['reason']}
                 statuses['excluded']+=1;continue
-        # Unsupported physical relationships remain blocking even if a claim
-        # node exists. A successfully parsed qualified assertion can instead
-        # live as author-attributed claim evidence, not an unconditional edge.
         if qualified and not errors:
             e['status']='qualified';e['blockers']=[]
         else:
@@ -422,8 +396,6 @@ def validate_native_graph(graph,schema=None,decisions=None):
                              else 'missing_endpoint' if 'missing_endpoint' in errors
                              else 'graph_schema_or_value'),
                          'recommended_action':'Verify source and correct/exclude this candidate before Neo4j upload'})
-    # A source-graph parse gap is not silently discarded merely because the
-    # resulting invalid edge could not be represented in the native schema.
     for diagnostic in out.get('diagnostics', []):
         if diagnostic.get('severity')!='blocking':continue
         gap_id=diagnostic['id']
@@ -438,8 +410,6 @@ def validate_native_graph(graph,schema=None,decisions=None):
                      'subject':diagnostic.get('verb') or diagnostic.get('record_id') or '',
                      'object':'',
                      'recommended_action':'Repair the source role/endpoint parsing or document exclusion for a non-assertion'})
-    # Detect incomplete records only where the extractor already asserted a
-    # quantitative observation (not for every paper sentence without a number).
     by_src=defaultdict(set)
     for edge in out['relationships']:
         if edge['status']=='verified':by_src[edge['source']].add(edge['type'])
@@ -459,9 +429,6 @@ def validate_native_graph(graph,schema=None,decisions=None):
                              'proposed_category':'incomplete_observation',
                              'recommended_action':'Link the observation to its property or exclude the record'})
     out['gaps']=gaps
-    # A scientifically meaningful attributed claim is publishable when its
-    # original textual provenance was verified, even if no measurement or
-    # bibliographic citation exists. That is NOT proof the proposition is true.
     claim_support={e['source'] for e in out['relationships']
                    if e['status']=='verified' and e['type']=='SUPPORTED_BY'}
     supported_claims=sum(n['type']=='ScientificClaim' and n['id'] in claim_support
@@ -486,7 +453,7 @@ def validate_native_graph(graph,schema=None,decisions=None):
 
 
 def apply_gap_decisions(graph,decisions,schema=None):
-    """Only documented exclusions are accepted; 'accept' cannot bypass checks."""
+    """Only documented exclusions are allowed; 'accept' can't skip the checks."""
     return validate_native_graph(graph,schema,decisions)
 
 

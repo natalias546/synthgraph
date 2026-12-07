@@ -1,5 +1,4 @@
-"""Link extracted materials to Materials Project (MP) entries.
-"""
+"""Link extracted materials to Materials Project entries."""
 from __future__ import annotations
 
 import json
@@ -15,20 +14,19 @@ MATERIALS_LINK_VERSION = "1.0.0"
 MP_URL = "https://next-gen.materialsproject.org/materials/{}"
 MP_FIELDS = ["material_id", "formula_pretty", "symmetry", "energy_above_hull", "is_stable",
              "theoretical", "deprecated", "band_gap", "database_IDs"]
-# Extra fields for one entry's detail view (MPLookup.details).
+
 DETAIL_FIELDS = MP_FIELDS + ["nsites", "volume", "density", "formation_energy_per_atom", "is_gap_direct",
                              "is_metal", "ordering", "total_magnetization", "is_magnetic", "num_magnetic_sites",
                              "efermi", "bulk_modulus", "shear_modulus"]
 LINKED = ("linked",)
 REVIEW_STATUSES = ("ambiguous", "space_group_conflict", "invalid_formula", "variable_composition",
                    "not_looked_up", "lookup_error")
-MAX_ATOMS = 200            # "CN2010" parses as C1N2010: a label, not a compound
+MAX_ATOMS = 200
 
 _SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 _FORMULA_CHARS = re.compile(r"^(?:[A-Z][a-z]?|\d+(?:\.\d+)?|[()\[\]])+$")
 _VARIABLE = re.compile(r"[xyzδ±,+]|(?<=\d)-|-(?=[xyzδ\d])")
 _SG_KEYWORD = re.compile(r"space[\s-]*group|symmetry|crystalli[sz]es?\s+in|structure\s+type", re.I)
-# The keyword must sit right before the symbol: at most a few descriptive words in between.
 _SG_LEAD = re.compile(r"(?:space[\s-]*group|symmetry|crystalli[sz](?:es|ed|ing)?\s+in(?:to)?|structure\s+type)"
                       r"(?:\s+(?:the|a|an|of|is|with|hexagonal|cubic|tetragonal|orthorhombic|trigonal|rhombohedral|"
                       r"monoclinic|triclinic|centrosymmetric|non-?centrosymmetric|polar|chiral)|\s*[=:,])*\s*$", re.I)
@@ -37,18 +35,15 @@ _SG_NUMBER = re.compile(r"\(?\s*No\.?\s*(\d{1,3})\s*\)?", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(])")
 
 
-# ---------------------------------------------------------------------------
-# 1. Formula normalization (local)
-# ---------------------------------------------------------------------------
 def _element_names() -> dict[str, str]:
     from pymatgen.core.periodic_table import Element
     return {e.long_name.casefold(): e.symbol for e in Element}
 
 
 def normalize_formula(formula: str | None, name: str | None = None) -> dict:
-    """Return {"status": "ok"|..., "reduced_formula", "elements", "input", "reason"}.
+    """Check a formula. Returns status, reduced_formula, elements, input and reason.
 
-    "ok" means the string is a real, fixed-stoichiometry composition MP can be searched for.
+    "ok" means it's a real fixed-ratio compound we can search Materials Project for.
     """
     from pymatgen.core import Composition
     from pymatgen.core.periodic_table import Element
@@ -79,7 +74,7 @@ def normalize_formula(formula: str | None, name: str | None = None) -> dict:
                 "reason": f"not element symbols: {', '.join(sorted(set(bad)))}"}
     try:
         comp = Composition(s)
-    except Exception as exc:  # pymatgen raises several exception types
+    except Exception as exc:
         return {"status": "invalid_formula", "input": raw, "reduced_formula": None, "elements": [],
                 "reason": f"pymatgen could not parse it ({type(exc).__name__})"}
     if comp.num_atoms > MAX_ATOMS:
@@ -92,26 +87,24 @@ def normalize_formula(formula: str | None, name: str | None = None) -> dict:
             "elements": sorted(e.symbol for e in comp.elements), "reason": None}
 
 
-# ---------------------------------------------------------------------------
-# 2. Space-group cues from the paper's own text
-# ---------------------------------------------------------------------------
 def _short_symbol(n: int) -> str:
-    """'P12_1/c1' -> 'P2_1/c' (the short form MP and most papers print)."""
+    """'P12_1/c1' -> 'P2_1/c' (the short form most people use)."""
     from pymatgen.symmetry.groups import sg_symbol_from_int_number
     sym = sg_symbol_from_int_number(n)
     return re.sub(r"^([PCABIFR])1(.+)1$", r"\1\2", sym) if 3 <= n <= 15 else sym
 
 
 def parse_space_group(token: str) -> tuple[int, str] | None:
-    """Validated (international number, symbol) for a Hermann-Mauguin token, else None.
+    """(number, symbol) for a space group token, or None.
 
-    Accepts common print variants: bar as a combining overline or macron (R3̄m), screw axes
-    without underscore (P63/mmc, P21/c), and the old cubic notation without a bar (Fm3m)."""
+    Handles common ways of writing them: overlines (R3̄m), screw axes without underscores (P63/mmc),
+    and old cubic notation (Fm3m).
+    """
     from pymatgen.symmetry.groups import SpaceGroup
     t = unicodedata.normalize("NFD", token.strip().replace(" ", "").translate(_SUBSCRIPTS))
-    t = re.sub(r"(\d)[̄̅¯]", r"-\1", t)          # 3̄ -> -3
+    t = re.sub(r"(\d)[̄̅¯]", r"-\1", t)
     t = unicodedata.normalize("NFC", t)
-    screw = re.sub(r"(?<=[2346])([1-5])(?=[/a-z]|$)", r"_\1", t)  # P21/c -> P2_1/c, P63 -> P6_3
+    screw = re.sub(r"(?<=[2346])([1-5])(?=[/a-z]|$)", r"_\1", t)
     for variant in dict.fromkeys((t, screw, re.sub(r"(?<=[a-z])3", "-3", t), re.sub(r"(?<=[a-z])3", "-3", screw))):
         try:
             n = SpaceGroup(variant).int_number
@@ -122,9 +115,9 @@ def parse_space_group(token: str) -> tuple[int, str] | None:
 
 
 def space_group_cues(text: str) -> list[dict]:
-    """Space groups stated in `text`. A token counts only after a keyword ("space group",
-    "crystallizes in", ...) within 40 characters, or as an explicit "(No. N)" after one, or when it
-    is unmistakable on its own (contains / - or _ and is 4+ characters, e.g. P6/mmm, R-3m)."""
+    """Space groups mentioned in `text`. A token counts if it follows a keyword like "space group" or
+    "crystallizes in", has an explicit "(No. N)", or is obvious on its own (like P6/mmm or R-3m).
+    """
     cues = []
     for m in _SG_TOKEN.finditer(text):
         token = m.group(1)
@@ -149,8 +142,8 @@ def _mentions(text: str, forms: set[str]) -> bool:
 
 
 def material_space_groups(paragraphs: list[dict], forms_by_material: dict[str, set[str]]) -> dict[str, list[dict]]:
-    """Attach cues to materials: same sentence as the formula, or the same paragraph when that
-    paragraph mentions only one of the paper's materials."""
+    """Attach space groups to materials: same sentence as the formula, or the same paragraph if only one material is mentioned there.
+    """
     out = {mid: [] for mid in forms_by_material}
     for p in paragraphs:
         text = p.get("text") or ""
@@ -169,9 +162,6 @@ def material_space_groups(paragraphs: list[dict], forms_by_material: dict[str, s
     return out
 
 
-# ---------------------------------------------------------------------------
-# 3. Materials Project lookup (batched, cached, injectable)
-# ---------------------------------------------------------------------------
 def _compact(doc: dict) -> dict:
     sym = doc.get("symmetry") or {}
     if not isinstance(sym, dict):
@@ -188,11 +178,9 @@ def _compact(doc: dict) -> dict:
 
 
 class MPLookup:
-    """Cached Materials Project formula search.
+    """Cached Materials Project search by formula.
 
-    `search_fn(formulas: list[str]) -> list[dict]` performs the request; by default it is
-    mp_api's MPRester (key from MP_API_KEY). Tests inject a fake. Results — including empty ones —
-    are cached per reduced formula in cache_dir/<db_version or 'unpinned'>/<formula>.json.
+    By default uses mp_api's MPRester with MP_API_KEY. Results (even empty ones) are cached per formula.
     """
 
     def __init__(self, cache_dir: Path, api_key: str | None = None, db_version: str | None = None,
@@ -240,7 +228,7 @@ class MPLookup:
         return MPRester(**kw)
 
     def details(self, mp_id: str) -> tuple[dict | None, str | None]:
-        """(detail record, error) for one MP ID, cached in cache_dir/details/."""
+        """Details for one MP ID, cached. Returns (record, error)."""
         mp_id = mp_id.strip()
         if not re.fullmatch(r"mp-\d+|mvc-\d+", mp_id):
             return None, f"'{mp_id}' is not a Materials Project ID (expected e.g. mp-149)"
@@ -277,7 +265,7 @@ class MPLookup:
         return rec, None
 
     def search(self, formulas: list[str]) -> tuple[dict[str, list[dict]], list[str], str | None]:
-        """(results by reduced formula, formulas that could not be looked up, error message)."""
+        """Returns (results by formula, formulas we couldn't look up, error message)."""
         from pymatgen.core import Composition
         found, missing = {}, []
         for f in dict.fromkeys(formulas):
@@ -311,9 +299,6 @@ class MPLookup:
         return found, [], None
 
 
-# ---------------------------------------------------------------------------
-# 4. Per-paper linking
-# ---------------------------------------------------------------------------
 def _decide(entries: list[dict], cues: list[dict]) -> dict:
     numbers = sorted({c["number"] for c in cues})
     cue_note = {"paper_space_groups": [f"{c['symbol']} (No. {c['number']})" for c in
@@ -340,11 +325,11 @@ def _decide(entries: list[dict], cues: list[dict]) -> dict:
     return {"status": "ambiguous", "mp_id": None, "match_basis": None, "reason": reason, **cue_note}
 
 
-decide_link = _decide   # public name: (MP entries, space-group cues) -> link decision
+decide_link = _decide
 
 
 def link_paper(resolved: dict, structure: dict, lookup: MPLookup) -> dict:
-    """Link every non-rejected material item of one paper. Never raises on lookup failure."""
+    """Link every material in one paper. Lookup failures are recorded, not raised."""
     materials = [it for it in resolved.get("items", []) if it["kind"] == "material" and it["status"] != "rejected"]
     norm = {it["id"]: normalize_formula(it["data"].get("formula"), it["data"].get("name")) for it in materials}
     forms = {}
@@ -388,7 +373,7 @@ def link_paper(resolved: dict, structure: dict, lookup: MPLookup) -> dict:
 
 
 def write_links_csv(links_by_paper: dict, path: Path) -> int:
-    """One row per (paper, material): what was linked, how, and what needs a look."""
+    """One row per paper and material: what got linked, how, and what needs checking."""
     import csv
     cols = ["paper_id", "local_id", "name", "formula", "reduced_formula", "status", "mp_id", "match_basis",
             "paper_space_groups", "n_candidates", "candidates", "reason", "db_version"]

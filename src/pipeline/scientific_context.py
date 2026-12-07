@@ -1,7 +1,6 @@
-"""Source-aware scientific text parsing, terminology, and quantity candidates.
+"""Parses scientific text: sentences, terms and quantity candidates.
 
-This module makes no LLM calls and never rewrites source quotations. Inferred
-axes, acronyms, and units remain candidates until independently checked.
+No model calls and quotes are never rewritten. Guessed axes, acronyms and units stay candidates.
 """
 from __future__ import annotations
 
@@ -12,8 +11,6 @@ import hashlib
 import re
 from collections import defaultdict
 
-# Protect common journal abbreviations, initials, figure/equation references,
-# Latin abbreviations, and scientific notation during sentence boundary detection.
 _PROTECTED = re.compile(
     r"\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Prof|Dr|Mr|Ms|vs|et al|e\.g|i\.e|"
     r"Sci|Mater|Phys|Chem|Comput|Nat|Commun|Appl|Rev|Lett|Proc|J|Adv|Npj|"
@@ -26,14 +23,13 @@ _PRESSURE_POWER = re.compile(r"(?<!\w)\d+\s*[-−]\s*\d+\s*Torr\b", re.I)
 _SIMPLE_VALUE = re.compile(r"(?<!\w)(?:α|L\s*[_φϕ]|Lφ|Lϕ|R\s*wp|R\s*p|a|b|c)\s*=\s*[-+]?\d+(?:\.\d+)?(?:\s*\(\d+\))?",re.I)
 _ACRONYM_DEF = re.compile(r"(?P<expanded>[A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*){0,7})\s*\((?P<short>[A-Z][A-Z0-9-]{1,8})\)")
 _ACRONYM_LEAD = re.compile(r"\b(?P<short>[A-Z]{2,8})\s*\((?P<expanded>[A-Za-z][A-Za-z -]{5,75})\)")
-_STOP_ACRONYMS = {"NI", "IN", "SI", "TI", "FM", "MC", "FC", "WL", "MR"}  # context needed, not globally forced
+_STOP_ACRONYMS = {"NI", "IN", "SI", "TI", "FM", "MC", "FC", "WL", "MR"}
 
 
 def split_source(text: str, kind: str = "text", role: str = "") -> list[tuple[int,int,str]]:
-    """Retain bibliography/figure/table/formula as a single source object.
+    """Keep references, figures, tables and formulas as one piece each.
 
-    Outputs exact Python character offsets into the provided source string.
-    This is a conservative boundary detector, not a grammar-proof segmenter.
+    Returns exact character offsets into the source. A careful splitter, not a perfect one.
     """
     if not text or not text.strip():
         return []
@@ -47,7 +43,6 @@ def split_source(text: str, kind: str = "text", role: str = "") -> list[tuple[in
         numeric_unit_ending=bool(re.search(r"\d+(?:\.\d+)?\s*(?:K|T|h|s)\.$",prefix))
         if _PROTECTED.search(prefix) or ((_ABBREVIATION.search(prefix) or re.fullmatch(r"(?:[A-Z]\.)+",last)) and not numeric_unit_ending):
             continue
-        # Citation strings like (K. Kumar ...) and chained initials should not split.
         tail=prefix[-35:]
         if not numeric_unit_ending and re.search(r"\b(?:[A-Z]\.\s*){1,4}$", tail):
             continue
@@ -64,7 +59,6 @@ _REFERENCE_ID = re.compile(
     r"\b(?:(?i:fig(?:ure)?s?)\.?\s+(?:S?\d+[a-z]?(?:\s*[,–-]\s*(?:S?\d+)?[a-z])?))"
     r"|\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[A-Z]\b")
 
-# Try repeated-unit and trailing-unit expressions before the scalar grammar.
 _JOIN = r"(?P<join>\s+(?:to|and)\s+|\s*[–—]\s*|\s+-\s+|(?<!\s)-)"
 _PAIR_START = rf"(?<![\w.^{{])(?P<first>{NUMBER})"
 _LEFT_UNIT = UNIT.replace(r"|[-−]\d", "")
@@ -105,7 +99,6 @@ def paired_value(match):
 def quantities(sentence: str) -> list[dict]:
     excluded = [m.span() for m in _REFERENCE_ID.finditer(sentence)]
     excluded.extend(m.span() for m in _NON_QUANTITY.finditer(sentence))
-    # Mask the citation in scanner input only. Source quotes and offsets stay exact.
     scan = _K_CITATION.sub(lambda m: " " * len(m[0]), sentence)
     found=[]; seen=set()
     for pattern, interpret in ((_UNCERTAIN, explicit_value), (_SCALED, explicit_value),
@@ -125,7 +118,6 @@ def quantities(sentence: str) -> list[dict]:
             raw=m.group(0).strip(); key=(m.start(),m.end())
             if key in seen or (kind=="quantity" and any(m.start()>=a and m.end()<=b for a,b in seen)): continue
             seen.add(key)
-            # Source form stays unchanged: '10 -5 Torr' is pressure, never '-5 T'.
             category=("pressure" if re.search(r"Torr|\bPa\b", raw, re.I) else
                       "magnetic_field" if re.search(r"(?:\bT\b|Tesla|\bOe\b)",raw,re.I) else
                       "temperature_ramp_rate" if re.search(r"(?:°C\s*/\s*h|K\s*/\s*h)",raw) else
@@ -141,7 +133,7 @@ def quantities(sentence: str) -> list[dict]:
 
 
 def local_acronyms(evidence: list[dict]) -> list[dict]:
-    """Extract abbreviation evidence from definitions, do not hallucinate expansions."""
+    """Get abbreviations from their definitions. Don't make up expansions."""
     entries={}
     for e in evidence:
         sentence=e.get("sentence", "")
@@ -151,9 +143,7 @@ def local_acronyms(evidence: list[dict]) -> list[dict]:
             for m in rx.finditer(sentence):
                 short=m.group("short").upper(); expansion=m.group("expanded").strip()
                 if len(short)<2 or len(expansion)<5:continue
-                # Avoid greedy word capture from the full preceding clause using acronym initial letters.
                 parts=re.findall(r"[A-Za-z]+",expansion)
-                # Search a suffix matching acronym's letters, tolerating fillers.
                 chosen=None
                 for n in range(1,min(len(parts),len(short)+4)+1):
                     tail=parts[-n:]
@@ -161,8 +151,6 @@ def local_acronyms(evidence: list[dict]) -> list[dict]:
                     if initials==short:
                         chosen=" ".join(tail);break
                 if chosen is None:
-                    # Common materials-science expansions may encode internal letters
-                    # (MR=magnetoresistance) or omit fillers (WAL=weak antilocalization).
                     fragment=expansion.lower()
                     recognized={"MR":r"magneto[ -]?resistan\w*", "WAL":r"weak\s+anti[ -]?locali\w*",
                                 "RRR":r"residual\s+resistivity\s+ratio",
@@ -174,7 +162,6 @@ def local_acronyms(evidence: list[dict]) -> list[dict]:
                     else:
                         if rx is _ACRONYM_DEF: continue
                         chosen=expansion
-                # Collapse orthographic variants of the same term into a single definition.
                 canonical=re.sub(r"[\s-]+", " ", chosen.lower())
                 canonical=canonical.replace("anti localization", "antilocalization")
                 key=(short,canonical)
@@ -190,7 +177,7 @@ def local_acronyms(evidence: list[dict]) -> list[dict]:
 
 
 def safe_context(term: str, group: str, sentence: str) -> dict:
-    """Reject lexical homonyms before accepting OWL surface matches."""
+    """Filter out words that look like ontology labels but mean something else."""
     t=term.strip().lower(); s=sentence.lower()
     if t=="potential" and re.search(r"\bpotential\s+(?:for\s+)?applications?\b",s):
         return {"allowed":False,"reason":"potential applications is not electric potential"}
@@ -204,10 +191,9 @@ def safe_context(term: str, group: str, sentence: str) -> dict:
 
 
 def evidence_blocks(evidence: list[dict]) -> list[dict]:
-    """Group source-provenance-consistent evidence for hierarchical review."""
+    """Group evidence for review."""
     groups=defaultdict(list)
     for e in evidence:
-        # A paragraph is the default block; table, figure, and bibliographic items remain separate.
         groups[(e.get("section_id"),e.get("paragraph_id"))].append(e)
     blocks=[]
     for (sec,pid),items in groups.items():

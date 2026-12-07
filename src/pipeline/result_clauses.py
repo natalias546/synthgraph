@@ -1,4 +1,4 @@
-"""Observable changes and unit expressions preserved from the paper."""
+"""Changes and unit expressions kept as written in the paper."""
 import re
 
 CHANGE = re.compile(r"\b(?P<property>(?:magnetic\s+)?susceptibility\s+(?:drop|peak|kink|anomaly)|antiferromagnetic\s+ordering|(?:weak\s+)?anomaly)"

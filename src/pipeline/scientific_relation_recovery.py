@@ -1,9 +1,7 @@
-"""Evidence-constrained recovery of scientific relation cues and entity endpoints.
+"""Recover relation cues and their endpoints from the evidence.
 
-This supplements, not replaces, the source assertions generated in preflight.
-Only unambiguous cue/participant pairs are recovered. No candidate becomes
-canonical merely because a grammatical pattern was matched; source_claim stays
-source_claim until a qualified record validator is available.
+This adds to the preflight claims rather than replacing them. Only clear cue/participant pairs are
+recovered, and matching a pattern doesn't make anything canonical.
 """
 from __future__ import annotations
 
@@ -14,7 +12,6 @@ from .scientific_claims import RELATION_RULES
 
 
 RELATION_RECOVERY_POLICY = 'scientific-relation-recovery-1.0'
-# Only mappings already defined in the extraction's active ontology profile.
 PROFILE_NAMES = {
     'compared_with':'compared_with','derived_from':'derived_from',
     'produced_by':'produced_by','depends_on':'influences',
@@ -27,10 +24,9 @@ def _evidence_ids(obj):
 
 
 def recover_source_relations(store: dict, resolver) -> dict:
-    """Parse source-claim cues and link uniquely mentioned typed entities.
+    """Parse relation cues and link entities that are mentioned once.
 
-    The output is deterministic, read-only, and never changes a source claim's
-    original `kind`; ambiguous/multi-clause passages remain candidates.
+    Read-only. A claim's original kind isn't changed, and unclear passages stay candidates.
     """
     entities=store.get('entities',[])
     allowed_relations=getattr(resolver.profile,'relations',{})
@@ -42,7 +38,6 @@ def recover_source_relations(store: dict, resolver) -> dict:
         if not sentence:continue
         parsed=relation_analysis(sentence,list(RELATION_RULES))
         cues={row['relation'] for row in parsed['candidate_relations']}
-        # Only a single semantic cue in a complete clause is informative.
         if len(cues)!=1:
             counters['ambiguous_or_no_cue']+=1
             st.setdefault('relation_recovery',{})['status']='no_unique_scientific_relation_cue'
@@ -64,8 +59,6 @@ def recover_source_relations(store: dict, resolver) -> dict:
         if not spec or not spec.ontology_iri:
             counters['not_a_registered_owl_relation']+=1
             continue
-        # The exact lexical mention must be unambiguous in the SAME evidence,
-        # not just a group heading or a different paragraph in the PDF.
         typed=[]
         source_ids=_evidence_ids(st)
         for e in entities:
@@ -77,7 +70,6 @@ def recover_source_relations(store: dict, resolver) -> dict:
                 continue
             if re.search(r'(?<![A-Za-z0-9])'+re.escape(label)+r'(?![A-Za-z0-9])',sentence,re.I):
                 typed.append(e)
-        # Cross-linking 3+ mentions risks assigning the wrong experiment roles.
         if len({e['entity_id'] for e in typed})!=2:
             counters['unresolved_or_ambiguous_endpoints']+=1
             continue
@@ -92,8 +84,6 @@ def recover_source_relations(store: dict, resolver) -> dict:
                       'kind':obj['kind'],'status':'same_evidence_exact_surface'}
         st['relation_recovery']['status']='unique_typed_endpoints_source_claim_provisional'
         counters['linked_two_endpoints']+=1
-        # NO forced `ontology_iri` or `kind=relation` here. The common
-        # aligner, scientific validator and source_claim policy still apply.
     store['scientific_relation_recovery']={'version':RELATION_RECOVERY_POLICY,
         'by_outcome':dict(counters), 'no_auto_promotion_of_source_claims':True}
     return store['scientific_relation_recovery']

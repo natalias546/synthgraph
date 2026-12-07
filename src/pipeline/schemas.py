@@ -1,25 +1,16 @@
-"""Structured-output schemas for the Claude extraction passes (v11 profile).
+"""Output schemas for the Claude extraction passes.
 
-Extraction and ontology mapping are separate jobs. These schemas ask Claude for the paper's own
-scientific terms: what each thing is called, a generic `type_term` (e.g. "single crystal", "flux growth",
-"magnetic susceptibility measurement"), descriptions and evidence. They contain NO ontology class lists.
-src/ontology_resolver then fills the ontology fields (ontology_class / ontology_iri /
-proposed_class_label, property_class / property_iri, technique_class / technique_iri, attribute_class)
-that validation, export and evaluation read.
+These ask Claude only for what the paper says: names, a general type (like "single crystal" or
+"magnetic susceptibility measurement"), descriptions and quotes. There are no ontology class lists
+here; src/ontology_resolver fills in the ontology fields afterwards.
 
-Coarse typing still comes from the extraction: where a mention sits (material, sample, process step,
-parameter, measurement property/technique, application) or `entity_group` for pass-3 entities.
-
-RULES FOR CHANGING THESE SCHEMAS (the API compiles each one into a grammar and rejects it with
-400 "compiled grammar is too large" past a size limit; pass 1 has hit it twice):
-  1. Only ask Claude for what only Claude can know: what the paper says, and quotes. Anything code can
-     compute (pages, character offsets, IDs, ontology classes/IRIs) does not belong here.
-  2. Avoid optional numbers (Optional[int/float]) and optional nested objects: each is a union in the
-     grammar, and a union inside a model that is nested in every record (like Evidence) is multiplied
-     by every record type. Optional strings are fine (llm.py turns them into plain strings, "" = none).
-  3. If a pass needs much more output, add a pass instead of growing a schema.
-  4. After any change, run `Pipeline(cfg).check_schemas()` (about $0.001; run_all also runs it before
-     any paid call). It sends each schema once with a tiny prompt and names any that is too large.
+If you change these, keep them small. The API turns each schema into a grammar and rejects it
+if it gets too big (pass 1 has hit that twice):
+  1. Only ask for things only Claude can know. Pages, offsets, IDs and classes are computed in code.
+  2. Avoid optional numbers and optional nested objects; they blow up the grammar.
+     Optional strings are fine.
+  3. If a pass needs a lot more output, add a pass instead of growing a schema.
+  4. After any change run `Pipeline(cfg).check_schemas()` (costs about $0.001).
 """
 from __future__ import annotations
 
@@ -35,10 +26,6 @@ from ..ontology_loader import OTHER, Profile
 class Evidence(BaseModel):
     paragraph_id: str = Field(description="Stable paragraph/table/caption ID, e.g. P0012")
     quote: str = Field(description="Exact quote from the source (short, usually <=30 words)")
-    # Keep Evidence minimal: it is nested in every record, so each field here is multiplied in the compiled
-    # output grammar. page / span_start / span_end are computed by validate.py from the quote;
-    # source_artifact_id duplicated paragraph_id and original_notation duplicated the exact quote. With
-    # those five fields, passes 1 and 3 exceeded the API's grammar size limit (checked against the API).
 
 
 class Condition(BaseModel):
@@ -53,9 +40,7 @@ Polarity = Literal["reported", "negated", "hypothetical"]
 ApplicationStatus = Literal["proposed", "demonstrated", "cited", "hypothetical", "negated", "unclear"]
 ReviewStatus = Literal["unreviewed", "approved", "rejected", "unresolved"]
 
-# Claude/OpenRouter grammar size limits: do not enumerate hundreds of class names.
 MAX_ENUM = 60
-# Scientific context groups are dedicated OWL subtrees; no giant GDC/OTHER catch-all.
 CONTEXT_GROUPS = (
     "phenomenon", "mechanism", "theory_model", "instrument", "software",
     "phase", "structure", "reference", "dataset", "other", "unmapped",
@@ -63,7 +48,7 @@ CONTEXT_GROUPS = (
 
 
 def _lit(labels: list[str]):
-    return Literal[tuple(labels or [OTHER])]  # type: ignore[valid-type]
+    return Literal[tuple(labels or [OTHER])]
 
 
 def _cls(labels: list[str], group: str):
@@ -76,7 +61,7 @@ def _cls(labels: list[str], group: str):
 
 
 def _other_labels(profile: Profile) -> list[str]:
-    """Legacy helper name: union of typed scientific context groups (not application)."""
+    """Old name kept for compatibility: all the context groups except application."""
     groups = profile.groups
     labels = [label for group in CONTEXT_GROUPS if group in groups
               for label in groups[group].labels if label != OTHER]
@@ -195,7 +180,7 @@ def build_schemas(profile: Profile) -> dict[str, type[BaseModel]]:
         original_symbol=(Optional[str], None),
         term_definition=(Optional[str], None),
         evidence=(list[Evidence], ...), confidence=(float, ...),
-    )   # review_status is set by the pipeline (snap_classes / run_pass3), not asked of Claude
+    )
     ApplicationEntity = create_model(
         "ApplicationEntity",
         id=(str, Field(..., description="A1, A2, ...")),
@@ -244,8 +229,6 @@ def build_schemas(profile: Profile) -> dict[str, type[BaseModel]]:
         object_id: str
         reason: str
 
-    # Pass 3 is two calls (one schema with all six lists exceeded the API's grammar size limit):
-    # 3a entities/relations/rejected/unresolved terms, 3b applications/comparisons.
     RelationsOut = create_model(
         "RelationsOut",
         entities=(list[OtherEntity], ...),
@@ -303,7 +286,7 @@ def _canonical(s: str) -> str:
 
 
 def _match(value, labels: list[str]) -> str | None:
-    """Match a label exactly or via unique canonicalized spelling; never fuzzy-match."""
+    """Match a label exactly or by a unique normalized spelling. No fuzzy matching."""
     if not isinstance(value, str):
         return None
     if value in labels:
@@ -312,7 +295,6 @@ def _match(value, labels: list[str]) -> str | None:
     hits = [lab for lab in labels if _canonical(lab) == k]
     if len(hits) == 1:
         return hits[0]
-    # Original label prior to disambiguation e.g. 'crystal (PMD_0020003)'.
     hits = [lab for lab in labels if _canonical(lab.split(" (")[0]) == k]
     return hits[0] if len(hits) == 1 else None
 
@@ -327,7 +309,6 @@ def _group_match(value: str | None, profile: Profile, group: str) -> tuple[str, 
     label = _match(value, g.labels)
     if label is not None and label != OTHER:
         return label, g.label_to_iri[label]
-    # Only exact ontology synonyms, alternate labels, and local IRI names.
     needle = _canonical(value)
     candidates = []
     for lab, iri in g.label_to_iri.items():
@@ -342,7 +323,6 @@ def _group_match(value: str | None, profile: Profile, group: str) -> tuple[str, 
 def _snap_group(obj: dict, field: str, group: str, proposed_field: str,
                 profile: Profile, iri_field: str = "ontology_iri") -> None:
     original = obj.get(field)
-    # Explicit URI wins when valid for this group; otherwise preserve it as unresolved.
     requested = obj.get(iri_field)
     resolved = _group_match(requested, profile, group) if requested else None
     if resolved is None:
@@ -358,7 +338,7 @@ def _snap_group(obj: dict, field: str, group: str, proposed_field: str,
 
 
 def _snap(obj: dict, field: str, labels: list[str], proposed: str) -> None:
-    """Legacy utility used elsewhere: group-free label snapping only."""
+    """Old helper: label matching without groups."""
     hit = _match(obj.get(field), labels)
     if hit is None:
         if not obj.get(proposed) and obj.get(field) not in (None, OTHER):
@@ -368,10 +348,9 @@ def _snap(obj: dict, field: str, labels: list[str], proposed: str) -> None:
 
 
 def snap_classes(data: dict, profile: Profile, kind: str) -> dict:
-    """Attach canonical active ontology IRIs; keep unresolved terminology for review.
+    """Fill in ontology IRIs and keep anything unmatched for review.
 
-    Call on the parsed dict *before* final validation/storage. This does not assert
-    semantic truth; it merely ensures identifiers resolve into the declared slice.
+    Run this before validation. It only checks that IDs resolve; it doesn't check the science.
     """
     g = profile.groups
     if kind == "samples_processes":
@@ -398,7 +377,6 @@ def snap_classes(data: dict, profile: Profile, kind: str) -> dict:
             raw_class = e.get("ontology_class")
             if group not in g or group not in CONTEXT_GROUPS:
                 group = "unmapped"
-            # Recover group if model left default 'other' but selected an unambiguous class from a typed group.
             if group == "other" and raw_class not in (None, OTHER):
                 matches = [name for name in CONTEXT_GROUPS if name in g
                            and _group_match(raw_class, profile, name)]

@@ -1,31 +1,14 @@
-"""Query functions over the knowledge graph (used by src/api.py and src/chatbot.py).
+"""Graph queries for the chatbot and API.
 
-Two graph formats exist; load_graph() picks one:
-  full-paper packages  what the master notebook builds now: data/extractions/<paper>/organization/
-                       neo4j_full_paper.json, or the same data published to Neo4j (SGPaper nodes).
-                       Queried by src/paper_graph.py (PaperGraph).
-  legacy JSONL export  runner.export() -> data/graph/[candidates/]: queried by KnowledgeGraph below.
+load_graph() picks where the graph comes from:
+  - the full-paper graphs from the notebook (files or Neo4j), handled by src/paper_graph.py
+  - the older JSONL export in data/graph/, handled by KnowledgeGraph below
 
     from src.queries import load_graph
-    kg = load_graph()                 # "auto": full-paper packages if any, else the legacy export
-    kg = load_graph("neo4j")          # read the published papers back from Neo4j
+    kg = load_graph()           # full-paper files if there are any, otherwise the old export
+    kg = load_graph("neo4j")
 
-KnowledgeGraph: the legacy graph is read from the export files (data/graph/[candidates/]nodes.jsonl + relationships.jsonl),
-so nothing else needs to run: no Neo4j, no Claude, no network. Every fact returned carries its
-paper, page, verbatim quote, confidence and review status, so answers can cite their source.
-
-Which graph:
-  data/graph/candidates/  auto-accepted + needs-review items (default; algorithmic mode marks every
-                          extracted item needs_review, so the main graph holds no facts until review)
-  data/graph/             auto-accepted items only (KnowledgeGraph.load(..., reviewed_only=True))
-
-Materials Project (MP_API_KEY in .env; responses cached in data/cache/mp/):
-  mp_link(material)   a graph material's MP entry: the link made during processing (MPEntry node, when
-                      the pipeline ran with mp_link=True), else matched now with the same rule — one entry
-                      for the formula, or the polymorph whose space group the paper states near the formula
-  mp_lookup(formula)  all MP entries for any formula
-  mp_details(mp_id)   one entry in more detail (magnetism, formation energy, density, moduli, ...)
-MP values are computed (DFT) reference data, never the paper's measurements.
+Materials Project values are computed (DFT) reference data, not measurements from the papers.
 """
 from __future__ import annotations
 
@@ -59,7 +42,7 @@ def _decode(props: dict) -> dict:
 
 
 class KnowledgeGraph:
-    """In-memory, read-only view of one exported graph directory."""
+    """Read-only, in-memory view of the old JSONL export."""
 
     def __init__(self, nodes: list[dict], rels: list[dict], graph_dir: Path | None = None,
                  project_root: Path = ROOT):
@@ -83,7 +66,6 @@ class KnowledgeGraph:
             if t == "SUBCLASS_OF":
                 self.parents[s].add(e)
 
-    # -- loading ------------------------------------------------------------------
     @classmethod
     def load(cls, graph_dir: Path | str | None = None, reviewed_only: bool = False,
              project_root: Path = ROOT) -> "KnowledgeGraph":
@@ -92,8 +74,6 @@ class KnowledgeGraph:
             base = root / "data" / "graph"
             graph_dir = base if reviewed_only or not (base / "candidates" / "nodes.jsonl").exists() else base / "candidates"
         graph_dir = Path(graph_dir).resolve()
-        # Paper text lives in <project>/data/extractions/: take the project from the graph's location
-        # (<project>/data/graph[/candidates|/test_run]) so GRAPH_DIR can point at any run.
         root = next((p.parent for p in graph_dir.parents if p.name == "data"), root)
         if not (graph_dir / "nodes.jsonl").exists():
             raise FileNotFoundError(f"No exported graph in {graph_dir}. Run the pipeline and its export first "
@@ -103,7 +83,6 @@ class KnowledgeGraph:
                 return [json.loads(line) for line in f if line.strip()]
         return cls(read("nodes.jsonl"), read("relationships.jsonl"), graph_dir, root)
 
-    # -- helpers ------------------------------------------------------------------
     def _paper_title(self, pid):
         return (self.nodes.get(pid) or {}).get("title")
 
@@ -114,7 +93,7 @@ class KnowledgeGraph:
         return [{k: e.get(k) for k in ("page", "quote") if e.get(k) is not None} for e in ev if isinstance(e, dict)]
 
     def fact(self, nid: str) -> dict:
-        """Compact, citable view of one node."""
+        """Short, citable view of one node."""
         d = self.nodes[nid]
         keep = ("name", "formula", "reduced_formula", "description", "property", "property_in_text", "technique",
                 "technique_in_text", "value", "value_max", "value_text", "unit", "value_si", "unit_si",
@@ -139,7 +118,7 @@ class KnowledgeGraph:
         return [(other, p) for t, other, p in edges if t == edge_type and (label is None or self.nodes[other]["label"] == label)]
 
     def class_names(self, nid) -> set[str]:
-        """Ontology class names of an instance or class, including all ancestors."""
+        """Ontology class names for a node, including parents."""
         start = {nid} if self.nodes.get(nid, {}).get("label") == "OntologyClass" else \
                 {o for t, o, _ in self.out[nid] if t in ("INSTANCE_OF", "MEASURES", "USES_TECHNIQUE")}
         seen, stack = set(), list(start)
@@ -151,7 +130,6 @@ class KnowledgeGraph:
             stack.extend(self.parents.get(c, ()))
         return {_norm(self.nodes[c].get("name")) for c in seen if c in self.nodes}
 
-    # -- materials ----------------------------------------------------------------
     @cached_property
     def _material_formulas(self) -> dict[str, dict]:
         from .pipeline.materials_link import normalize_formula
@@ -173,7 +151,7 @@ class KnowledgeGraph:
         return sorted(papers)
 
     def resolve_material(self, query: str) -> list[str]:
-        """Material node IDs matching a name, formula (any spelling: Se3Bi2 = Bi2Se3), alias or ID."""
+        """Find material IDs by name, formula (any order), alias or ID."""
         from .pipeline.materials_link import normalize_formula
         if query in self.nodes and self.nodes[query]["label"] == "Material":
             return [query]
@@ -190,7 +168,7 @@ class KnowledgeGraph:
         return exact or partial
 
     def find_materials(self, query: str | None = None, elements: list[str] | None = None, limit: int = 25) -> dict:
-        """Materials by name/formula/alias (partial match) and/or containing all given elements."""
+        """Search materials by name or formula and/or by elements."""
         ids = self.resolve_material(query) if query else list(self.by_label["Material"])
         if elements:
             want = {e.strip().capitalize() for e in elements if e.strip()}
@@ -209,7 +187,7 @@ class KnowledgeGraph:
         return {"count": len(rows), "materials": rows[:limit], "truncated": len(rows) > limit}
 
     def material_profile(self, material: str, limit: int = 40, include_mp: bool = True) -> dict:
-        """Everything the graph holds about one material: papers, samples, synthesis, measurements, MP link."""
+        """Everything we have on one material."""
         ids = self.resolve_material(material)
         if not ids:
             return {"found": False, "message": f"No material matching '{material}' in the graph."}
@@ -234,7 +212,6 @@ class KnowledgeGraph:
                 "materials_project": self._mp_link_for(mid, max_candidates=5) if include_mp else None,
                 "truncated": max(len(samples), len(measurements)) > limit}
 
-    # -- synthesis ------------------------------------------------------------------
     def _route(self, pid) -> dict:
         step = self.fact(pid)
         step["parameters"] = [self.fact(x) for x, _ in self._neighbors(pid, "HAS_PARAMETER")]
@@ -245,7 +222,7 @@ class KnowledgeGraph:
         return step
 
     def synthesis_routes(self, material: str | None = None, process: str | None = None, limit: int = 40) -> dict:
-        """Process steps (with parameters, inputs, outputs, order) for a material and/or a process name/class."""
+        """Process steps for a material and/or a process name."""
         steps: set[str] = set()
         if material:
             mids = self.resolve_material(material)
@@ -266,7 +243,6 @@ class KnowledgeGraph:
         return {"found": bool(ordered), "count": len(ordered), "routes": [self._route(s) for s in ordered[:limit]],
                 "truncated": len(ordered) > limit}
 
-    # -- measurements -------------------------------------------------------------
     def _bound_si(self, value, unit):
         from .pipeline.validate import normalize_quantity
         if value is None:
@@ -279,8 +255,7 @@ class KnowledgeGraph:
     def find_measurements(self, property: str | None = None, material: str | None = None,
                           min_value: float | None = None, max_value: float | None = None, unit: str | None = None,
                           data_origin: str | None = None, paper_id: str | None = None, limit: int = 40) -> dict:
-        """Measurements filtered by property (text or ontology class, incl. subclasses), material, value range
-        (in `unit`, converted to SI so 5 K / 0.2 mOhm cm compare correctly), data origin and paper."""
+        """Find measurements by property, material, value range (converted to SI), origin and paper."""
         ids = list(self.by_label["Measurement"])
         if material:
             mids = set(self.resolve_material(material))
@@ -330,7 +305,7 @@ class KnowledgeGraph:
         return {"count": len(rows), "measurements": rows[:limit], "truncated": len(rows) > limit, "notes": notes}
 
     def compare_property(self, property: str, materials: list[str] | None = None, limit: int = 60) -> dict:
-        """One property across materials and papers, grouped by material."""
+        """Compare one property across materials."""
         groups: dict[str, list] = defaultdict(list)
         for mat in materials or [None]:
             for m in self.find_measurements(property=property, material=mat, limit=10_000)["measurements"]:
@@ -341,7 +316,6 @@ class KnowledgeGraph:
         total = sum(len(v) for v in groups.values())
         return {"property": property, "count": total, "by_material": {k: v[:limit] for k, v in sorted(groups.items())}}
 
-    # -- papers -------------------------------------------------------------------
     def list_papers(self) -> dict:
         rows = []
         for pid in sorted(self.by_label["Paper"]):
@@ -368,7 +342,6 @@ class KnowledgeGraph:
                 "materials": [{"id": m["id"], "name": m.get("name"), "formula": m.get("formula")} for m in materials],
                 **{k.lower() + "s": v[:limit] for k, v in facts.items()}}
 
-    # -- paper text ---------------------------------------------------------------
     @cached_property
     def _text_index(self):
         from .pipeline.triage import ParagraphSearch
@@ -383,7 +356,7 @@ class KnowledgeGraph:
         return ParagraphSearch(structures), structures
 
     def search_text(self, query: str, paper_id: str | None = None, k: int = 8) -> dict:
-        """BM25 search over the papers' parsed paragraphs (data/extractions/*/structure.json)."""
+        """Keyword search (BM25) over the parsed paragraphs."""
         index, structures = self._text_index
         if not structures:
             return {"count": 0, "results": [], "message": "No parsed papers found in data/extractions/."}
@@ -398,13 +371,12 @@ class KnowledgeGraph:
             h["paper_title"] = st.get("title")
         return {"count": len(hits), "results": hits}
 
-    # -- Materials Project ----------------------------------------------------------
     @cached_property
     def _mp(self):
         from .pipeline.config import load_env
         from .pipeline.materials_link import MPLookup
         for root in dict.fromkeys((ROOT, self.project_root)):
-            load_env(root)                      # MP_API_KEY from .env
+            load_env(root)
         return MPLookup(self.project_root / "data" / "cache" / "mp")
 
     _MP_NOTE = ("Materials Project: computed (DFT) reference data for idealized crystals, not measurements. "
@@ -443,7 +415,7 @@ class KnowledgeGraph:
                 "candidates": entries[:max_candidates], "n_candidates": len(entries), "note": self._MP_NOTE}
 
     def mp_link(self, material: str) -> dict:
-        """The Materials Project entry for a material in the graph (see module docstring for the rule)."""
+        """Materials Project entry for a material in the graph."""
         ids = self.resolve_material(material)
         if not ids:
             return {"found": False, "message": f"No material matching '{material}' in the graph; "
@@ -458,7 +430,7 @@ class KnowledgeGraph:
                 "material": self.nodes[mid].get("name"), "material_id": mid, **out}
 
     def mp_lookup(self, formula: str) -> dict:
-        """All Materials Project entries for a formula: linked entries from the graph first, else a (cached) search."""
+        """All Materials Project entries for a formula."""
         from .pipeline.materials_link import normalize_formula
         norm = normalize_formula(formula)
         if norm["status"] != "ok":
@@ -477,8 +449,7 @@ class KnowledgeGraph:
                 "linked_in_graph": [e["mp_id"] for e in linked], "note": self._MP_NOTE}
 
     def mp_details(self, mp_id: str) -> dict:
-        """One Materials Project entry in detail: structure, stability, formation energy, band gap, magnetism,
-        density, elastic moduli (when computed)."""
+        """Details for one Materials Project entry."""
         rec, error = self._mp.details(mp_id)
         if rec is None:
             return {"found": False, "mp_id": mp_id, "message": error}
@@ -493,7 +464,6 @@ class KnowledgeGraph:
         return {"count": 0, "claims": [], "message": "Author claims are only in the full-paper graph format "
                                                      "(organization/neo4j_full_paper.json); this is the legacy export."}
 
-    # -- overview -----------------------------------------------------------------
     def stats(self) -> dict:
         counts = {lab: len(self.by_label[lab]) for lab in ("Paper", *FACT_LABELS) if self.by_label[lab]}
         status = defaultdict(int)
@@ -510,12 +480,12 @@ GRAPH_SOURCES = ("auto", "files", "neo4j", "legacy")
 
 def load_graph(source: str = "auto", graph_dir: Path | str | None = None, project_root: Path = ROOT,
                reviewed_only: bool = False):
-    """The graph the chatbot and API query.
+    """Load the graph for the chatbot and API.
 
-    source  "files"  : every data/extractions/*/organization/neo4j_full_paper.json (the notebook's last cell)
-            "neo4j"  : papers published to Neo4j (NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD / NEO4J_DATABASE)
-            "legacy" : the old JSONL export in graph_dir (default data/graph/candidates, or data/graph)
-            "auto"   : graph_dir given -> legacy; else full-paper packages if any exist, else legacy.
+        source  "files"  : every data/extractions/*/organization/neo4j_full_paper.json
+                "neo4j"  : papers published to Neo4j
+                "legacy" : the old JSONL export
+                "auto"   : full-paper files if there are any, otherwise the old export
     """
     from .paper_graph import PaperGraph
     source = (source or "auto").lower()

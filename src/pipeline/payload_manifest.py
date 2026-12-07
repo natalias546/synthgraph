@@ -1,7 +1,6 @@
-"""Content-addressed, write-once snapshots of preflight and provider output.
+"""Write-once, hashed snapshots of preflight and model output.
 
-StageStore may rotate its 'latest' cache files. These hashed archives retain
-precisely what produced a scientific graph edge and never overwrite old data.
+The stage cache can rotate files, but these archives keep exactly what produced each edge.
 """
 from __future__ import annotations
 

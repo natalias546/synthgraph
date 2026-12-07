@@ -1,7 +1,6 @@
-"""Evidence segmentation with source-aware technical sentence boundaries.
+"""Split paragraphs into evidence sentences, handling technical text.
 
-Never edits source paragraph text. Offsets refer to the original paragraph string;
-source-type records, quantities and contextual IDs are deterministic candidates.
+The paragraph text is never changed. Offsets point into the original paragraph.
 """
 from __future__ import annotations
 import re
@@ -16,13 +15,10 @@ _HYPOTHESIS = re.compile(r"\b(?:may|might|suggests?|possibly|could|hypothes[ie]s
 _CITATION = re.compile(r"\b(?:previous(?:ly)?|prior work|literature|ref\.|et al\.)\b",re.I)
 
 def _exclude_decorative_pictures(structure:dict)->dict:
-    """Remove confident decorative Docling pictures before preflight indexing.
+    """Drop pictures Docling is sure are decorative before indexing.
 
-    An explicit decorative classifier label overrides even a plausible science
-    caption: Docling may attach the neighboring figure caption to a publisher
-    logo. Preserve that suspect attachment in the audit for human recovery.
-    Raw Docling JSON and crop files are deliberately not deleted. A small
-    audit record remains in the structure (outside the evidence/figure lists).
+    The decorative label wins even over a caption, since Docling sometimes attaches a nearby caption to
+    a publisher logo. That's noted in the audit. The raw Docling files aren't deleted.
     """
     excludes = list(structure.get('excluded_decorative_pictures', []))
     recorded = {x.get('paragraph_id') for x in excludes}
@@ -52,8 +48,6 @@ def _exclude_decorative_pictures(structure:dict)->dict:
         else:
             kept_figures.append(fig)
 
-    # Handle an orphaned figure paragraph (e.g. a legacy structure or partial
-    # Docling figure collection) only when its *own* classifier is decorative.
     for p in structure.get('paragraphs', []):
         if p.get('kind') != 'figure' or p['id'] in removed_ids:
             continue
@@ -79,8 +73,6 @@ def _exclude_decorative_pictures(structure:dict)->dict:
 
 
 def enrich_structure(structure:dict)->dict:
-    # Filter before generating semantic_evidence, blocks, ontology candidates,
-    # provisional RDF, review manifests, and LLM/vision inputs.
     structure = _exclude_decorative_pictures(structure)
     ev=[];paras=structure.get('paragraphs',[])
     for p in paras:
@@ -95,8 +87,6 @@ def enrich_structure(structure:dict)->dict:
             if p.get('role') in ('methods','results','introduction','conclusion'):roles.append('section_'+p['role'])
             if p.get('role')=='references' or p.get('kind')=='reference': roles=['bibliographic_entry']
             if p.get('kind') == 'figure':
-                # Role is assigned below by enrich_source_objects; we also
-                # route uncaptioned pictures as non-primary before matching.
                 if not p.get('caption','').strip():
                     roles.append('unverified_image_only')
             evidence={'id':p['evidence_ids'][i],'paragraph_id':pid,
@@ -140,7 +130,5 @@ def enrich_structure(structure:dict)->dict:
                 e['scientific_roles'].append('figure_classification_conflict')
     return enrich_claim_provenance(structure)
 
-# Kept for downstream Anchorer and legacy notebooks; scientific_context owns the
-# source-aware segmentation implementation.
 def split_sentences(text: str) -> list[tuple[int,int,str]]:
     return split_source(text)

@@ -1,8 +1,6 @@
-"""Local claim semantics for contextual prose without invented OWL predicates.
+"""Claim meaning for context sentences, without made-up OWL relations.
 
-This creates a qualified *candidate* assertion layer, not canonical RDF edges.
-Evidence, polarity and provenance are retained. A missing OWL predicate is not
-considered an ontology class gap.
+These are qualified candidate claims, not RDF edges. A missing relation doesn't count as a missing class.
 """
 from __future__ import annotations
 
@@ -34,8 +32,6 @@ def normalize_claim(link: dict, claim_id: str, subject_id=None, object_id=None) 
     quotes = " ".join(str(e.get("quote") or "") for e in evidence)
     full = " ".join((phrase, scope, quotes))
     candidates = [name for name, pattern in RELATION_RULES if re.search(pattern, phrase, re.I)]
-    # Prose as a relation label is common: inspect source quote only if no
-    # direct semantic trigger was available in the purported relation.
     if not candidates:
         candidates = [name for name, pattern in RELATION_RULES if re.search(pattern, full, re.I)]
     label = candidates[0] if len(set(candidates)) == 1 else "unclassified_relation"

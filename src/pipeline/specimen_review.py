@@ -1,4 +1,4 @@
-"""Retrieve specimen definitions, group descriptions and preparation evidence."""
+"""Find specimen definitions, group descriptions and preparation evidence."""
 import re
 from typing import Literal
 from pydantic import Field
@@ -47,7 +47,7 @@ def retrieve(body, paper):
 
 
 def stage_labelled_values(graph, body):
-    """Bind an explicit parenthetical specimen label to the value inside it."""
+    """Link a sample label in brackets to the value inside it."""
     for c in body["candidates"]:
         if c["kind"] != "value" or c["evidence_id"] in body["context_only"]:
             continue
@@ -78,7 +78,6 @@ def stage_labelled_values(graph, body):
 
 def stage(graph,body,review):
     def checked(cites):
-        # Keep the archived response intact; stage the exact ingested spelling.
         for cite in cites:
             text = body["evidence"].get(cite.evidence_id, "")
             if cite.quote and cite.quote not in text:

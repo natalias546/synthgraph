@@ -1,8 +1,7 @@
-"""Conservative morphology and clause patterns; abstain on unseen constructions."""
+"""Simple word-form and clause patterns. Gives up on anything it hasn't seen."""
 import re
 from .scientific_formula import find_formula_mentions
 
-# Lexicon is scientific vocabulary, not document-specific rules.
 _PATTERNS = {
  'Crystal growth': r'grown|grew|grow(?:ing|s)?|growth',
  'Synthesis': r'synthesi[sz](?:ed|ing|e|es)|synthesis|prepared|fabricated',
@@ -30,7 +29,6 @@ def classify(text, section_role=None):
             continue
         typ=_TYPES[int(m.lastgroup[1:])]; before=text[:m.start()]; after=text[m.end():]
         token=m.group().lower(); cat='processing'; why='lexical_candidate'
-        # A formula can intervene between a participle and a specimen noun.
         after_formula=after
         f=next((f for f in find_formula_mentions(after) if not after[:f['start']].strip()),None)
         if f:after_formula=after[f['end']:] 

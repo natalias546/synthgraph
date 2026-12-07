@@ -1,24 +1,15 @@
-"""Query functions over the full-paper graph packages (format "synthgraph.full-paper.v1").
+"""Queries over the full-paper graphs the master notebook builds.
 
-This is the graph the master notebook builds: one GEMD-aligned "experiment" per paper, written to
-data/extractions/<paper>/organization/neo4j_full_paper.json and optionally published to Neo4j
-(SGPaper nodes). PaperGraph reads either source and answers the same questions as the legacy
-KnowledgeGraph in src/queries.py, so the chatbot and API work unchanged:
+Each paper's graph is saved to data/extractions/<paper>/organization/neo4j_full_paper.json and can
+also be published to Neo4j. PaperGraph reads either one:
 
     from src.paper_graph import PaperGraph
-    g = PaperGraph.from_files()                 # every organization/neo4j_full_paper.json
-    g = PaperGraph.from_neo4j()                 # NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD
+    g = PaperGraph.from_files()
+    g = PaperGraph.from_neo4j()      # uses NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD
 
-Node kinds used: MaterialIdentity (a compound), MaterialRun (a specimen), ProcessRun (+ IngredientRun,
-Attribute, Parameter, Condition), MeasurementRun -> PropertyKind, Observation -> Value, Method,
-ScientificClaim -> Citation, Evidence/EvidencePassage (verbatim sentences), Concept (ontology
-alignment candidates), ChemicalElement. Every node keeps its `verification` and every edge its
-`status` (verified, source_linked, candidate, algorithmic, derived, ...): these are automatic
-extraction states, not human review.
-
-Where the package has no explicit edge between a measurement or process and a material, the link is
-made from the evidence sentence (the sentence names the material) or, failing that, from the paper's
-main material; each result says which (`material_basis`) so answers can be honest about it.
+All statuses in the graph (verified, candidate, source_linked, ...) come from the automatic
+extraction, not from a person. When a measurement or process isn't linked to a material, we match it
+through the sentence or the paper's main material and say which one we used (material_basis).
 """
 from __future__ import annotations
 
@@ -39,7 +30,7 @@ UNREVIEWED = ("Automatic extraction (verification/status fields are algorithmic 
 
 
 def plain(text) -> str:
-    """'Ni_{3}In_{2}S_{2}' / 'Ni₃In₂S₂' -> 'Ni3In2S2' so formulas match across spellings."""
+    """Turn 'Ni_{3}In_{2}S_{2}' or 'Ni₃In₂S₂' into 'Ni3In2S2' so formulas match."""
     s = unicodedata.normalize("NFKC", str(text or "")).translate(_SUBSCRIPTS)
     s = re.sub(r"[_^]\{([^{}]*)\}", r"\1", s)
     return re.sub(r"_(?=\d)", "", s)
@@ -64,7 +55,7 @@ def _decode(value):
 
 
 def _value_of(d: dict) -> dict | None:
-    """The parsed quantity of a Value/Condition/Attribute/Parameter record, if any."""
+    """Get the parsed value out of a record, if it has one."""
     for cand in ((d.get("data") or {}).get("value"), d.get("value")):
         if isinstance(cand, dict) and ("raw" in cand or "value" in cand):
             return cand
@@ -76,7 +67,7 @@ def _value_of(d: dict) -> dict | None:
 
 
 def _short(rec: dict, keys) -> dict:
-    """A record cut down for overviews: chosen keys, one evidence quote of at most 300 characters."""
+    """Trim a record down for overviews, with one short quote."""
     out = {k: rec[k] for k in keys if rec.get(k) not in (None, "", [])}
     if out.get("evidence"):
         e = out["evidence"][0]
@@ -85,13 +76,13 @@ def _short(rec: dict, keys) -> dict:
 
 
 class PaperGraph:
-    """In-memory, read-only view of one or more full-paper packages."""
+    """Read-only, in-memory view of one or more papers."""
 
     def __init__(self, packages: dict[str, dict], project_root: Path = ROOT, source: str = "files"):
         self.project_root = Path(project_root)
         self.source = source
-        self.graph_dir = source                      # shown in stats and chat logs
-        self.nodes: dict[str, dict] = {}             # key -> {key, id, kind, label, paper_id, data}
+        self.graph_dir = source
+        self.nodes: dict[str, dict] = {}
         self.by_kind: dict[str, list[str]] = defaultdict(list)
         self.out: dict[str, list[tuple[str, str, str, dict]]] = defaultdict(list)
         self.inc: dict[str, list[tuple[str, str, str, dict]]] = defaultdict(list)
@@ -115,7 +106,7 @@ class PaperGraph:
             for e in pkg.get("edges", []):
                 s = f"{pid}::{e['source']}"
                 t = f"{pid}::{e['target']}"
-                if t not in self.nodes and e["target"] in self.nodes:      # element nodes are global
+                if t not in self.nodes and e["target"] in self.nodes:
                     t = e["target"]
                 if s not in self.nodes or t not in self.nodes:
                     continue
@@ -123,7 +114,6 @@ class PaperGraph:
                 self.out[s].append((e["type"], t, e.get("status"), d if isinstance(d, dict) else {}))
                 self.inc[t].append((e["type"], s, e.get("status"), d if isinstance(d, dict) else {}))
 
-    # -- loading ------------------------------------------------------------------
     @staticmethod
     def package_paths(project_root: Path = ROOT) -> list[Path]:
         return sorted((Path(project_root) / "data" / "extractions").glob(f"*/organization/{PACKAGE_NAME}"))
@@ -147,7 +137,7 @@ class PaperGraph:
     @classmethod
     def from_neo4j(cls, uri: str | None = None, user: str | None = None, password: str | None = None,
                    database: str | None = None, driver=None, project_root: Path = ROOT) -> "PaperGraph":
-        """Read every published paper (SGPaper/SGElement nodes) back into packages. Read-only."""
+        """Read all published papers back out of Neo4j. Read-only."""
         from .pipeline.config import load_env
         load_env(Path(project_root))
         own = driver is None
@@ -184,7 +174,6 @@ class PaperGraph:
             pkg["nodes"] += elements
         return cls(dict(packages), project_root, source=f"neo4j: {len(packages)} published paper(s)")
 
-    # -- basic helpers ------------------------------------------------------------
     def _rec(self, key) -> dict:
         return self.nodes[key]
 
@@ -241,10 +230,9 @@ class PaperGraph:
             f["evidence"] = ev
         return {k: v for k, v in f.items() if v not in (None, "", [])}
 
-    # -- materials ----------------------------------------------------------------
     @cached_property
     def _materials(self) -> dict[str, dict]:
-        """Material groups across papers, keyed by reduced formula (or normalized name)."""
+        """Group materials across papers by reduced formula (or by name)."""
         from .pipeline.materials_link import normalize_formula
         groups: dict[str, dict] = {}
         for key in self.by_kind["MaterialIdentity"]:
@@ -264,7 +252,7 @@ class PaperGraph:
 
     @cached_property
     def _paper_mentions(self) -> dict[str, Counter]:
-        """Per paper: how many evidence sentences name each material group."""
+        """How many sentences in each paper mention each material."""
         out = {pid: Counter() for pid in self.papers}
         for (pid, _), p in self.passages.items():
             s = p.get("sentence") or ""
@@ -274,7 +262,7 @@ class PaperGraph:
         return out
 
     def main_material(self, pid) -> str | None:
-        """The compound a paper is about: the most-mentioned multi-element material, if clearly ahead."""
+        """The main compound of a paper: the most-mentioned one, if it's clearly ahead."""
         ranked = [(gid, n) for gid, n in self._paper_mentions.get(pid, Counter()).most_common()
                   if len(self._materials[gid]["elements"]) >= 2]
         if not ranked or (len(ranked) > 1 and ranked[1][1] * 2 > ranked[0][1]):
@@ -295,7 +283,7 @@ class PaperGraph:
         return sorted({self.nodes[k]["paper_id"] for k in self._materials[gid]["nodes"]})
 
     def _material_basis(self, key, gid) -> str | None:
-        """How a process/measurement record relates to material group gid (None = not related)."""
+        """How a process or measurement is tied to a material, or None if it isn't."""
         g = self._materials[gid]
         pid = self.nodes[key]["paper_id"]
         linked = set(g["nodes"])
@@ -342,8 +330,7 @@ class PaperGraph:
         return (exact or gids)[0], None
 
     def material_profile(self, material: str, limit: int = 10, include_mp: bool = True) -> dict:
-        """Overview of one material (counts plus the first `limit` items of each kind, shortened). The
-        detail tools (synthesis_routes, find_measurements, find_claims) return the full records."""
+        """Overview of one material. The other tools give the full details."""
         gid, err = self._pick_group(material)
         if err:
             return err
@@ -389,7 +376,6 @@ class PaperGraph:
                 "more": "synthesis_routes, find_measurements and find_claims (with this material) give the full records.",
                 "note": UNREVIEWED}
 
-    # -- processes ------------------------------------------------------------------
     def _route(self, key) -> dict:
         step = self.fact(key, 2)
         frame = self._native(key).get("event_frame") or {}
@@ -445,7 +431,6 @@ class PaperGraph:
             routes.append(r)
         return {"found": bool(keys), "count": len(keys), "routes": routes, "truncated": len(keys) > limit, "note": UNREVIEWED}
 
-    # -- measurements ---------------------------------------------------------------
     def _measurement(self, key) -> dict:
         m = self.fact(key, 2)
         props = [self.nodes[o]["label"] for o, _ in self._nbrs(key, ("MEASURES_PROPERTY",))]
@@ -466,8 +451,7 @@ class PaperGraph:
         return {k: v for k, v in m.items() if v not in (None, "", [])}
 
     def _unbound_rows(self, q: str, paper_id: str | None = None) -> dict[str, dict]:
-        """Numbers the pipeline found but could not bind to a property (UnboundAttribute), grouped per
-        sentence, for sentences that contain the requested property words."""
+        """Numbers the pipeline found but didn't attach to a property, grouped by sentence."""
         by_sentence: dict[tuple, list[str]] = defaultdict(list)
         for k in self.by_kind["UnboundAttribute"]:
             pid = self.nodes[k]["paper_id"]
@@ -556,10 +540,9 @@ class PaperGraph:
         return {"property": property, "count": sum(len(v) for v in groups.values()),
                 "by_material": {k: v[:limit] for k, v in sorted(groups.items())}, "note": UNREVIEWED}
 
-    # -- claims -----------------------------------------------------------------------
     def find_claims(self, query: str | None = None, material: str | None = None, paper_id: str | None = None,
                     limit: int = 20) -> dict:
-        """Author statements (ScientificClaim): stance, polarity, hedging, citations, attribution."""
+        """Author claims, with stance, hedging and citations."""
         keys = list(self.by_kind["ScientificClaim"])
         if paper_id:
             keys = [k for k in keys if paper_id.casefold() in self.nodes[k]["paper_id"].casefold()]
@@ -595,7 +578,6 @@ class PaperGraph:
         return {"count": len(scored), "claims": rows, "truncated": len(scored) > limit,
                 "note": "Author-attributed statements, not established facts. " + UNREVIEWED}
 
-    # -- papers -----------------------------------------------------------------------
     def list_papers(self) -> dict:
         rows = []
         for pid in self.papers:
@@ -625,7 +607,6 @@ class PaperGraph:
                 "n_claims": sum(1 for k in self.by_kind["ScientificClaim"] if self.nodes[k]["paper_id"] == pid),
                 "note": UNREVIEWED}
 
-    # -- paper text ---------------------------------------------------------------------
     @cached_property
     def _structures(self) -> dict[str, dict]:
         out = {}
@@ -644,7 +625,7 @@ class PaperGraph:
         from .pipeline.triage import ParagraphSearch
         structures = dict(self._structures)
         base = self.project_root / "data" / "extractions"
-        if base.exists():                         # also papers parsed but not yet organized
+        if base.exists():
             for p in sorted(base.glob("*/structure.json")):
                 if p.parent.name not in structures:
                     try:
@@ -656,7 +637,6 @@ class PaperGraph:
     def search_text(self, query: str, paper_id: str | None = None, k: int = 8) -> dict:
         index, structures = self._text_index
         if not structures:
-            # Fall back to the packages' own evidence sentences (e.g. a Neo4j source on another machine).
             words = re.findall(r"[a-z0-9]{3,}", _norm(query))
             hits = sorted(((sum(w in _norm(p.get("sentence")) for w in words), pid, eid, p) for (pid, eid), p in self.passages.items()
                            if not paper_id or paper_id.casefold() in pid.casefold()), key=lambda x: -x[0])
@@ -673,7 +653,6 @@ class PaperGraph:
             h["paper_title"] = st.get("title")
         return {"count": len(hits), "results": hits}
 
-    # -- Materials Project ----------------------------------------------------------------
     @cached_property
     def _mp(self):
         from .pipeline.config import load_env
@@ -735,7 +714,6 @@ class PaperGraph:
             return {"found": False, "mp_id": mp_id, "message": error}
         return {"found": True, **rec, "note": self._MP_NOTE}
 
-    # -- overview -------------------------------------------------------------------------
     def stats(self) -> dict:
         kinds = Counter(r["kind"] for r in self.nodes.values())
         ver = Counter(r["data"].get("verification") for r in self.nodes.values() if r["data"].get("verification"))

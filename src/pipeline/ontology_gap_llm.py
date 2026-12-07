@@ -1,8 +1,7 @@
-"""Constrained, optional ontology-gap proposals with cache and approved-memory reuse.
+"""Optional model suggestions for ontology gaps, with caching and reuse of approved answers.
 
-The LLM suggests an ID from locally retrieved choices, never an OWL IRI.
-Automatic acceptance requires INDEPENDENT deterministic semantic evidence,
-never the model's confidence. Unverified proposals stay provisional.
+The model picks from a list of options, never an IRI. Auto-accepting needs separate evidence,
+not the model's confidence. Unverified suggestions stay tentative.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from .ontology_semantic_index import OntologySemanticIndex
 
 class GapDecision(BaseModel):
     gap_id: str
-    candidate_id: str   # Listed choice, NONE, or UNCERTAIN
+    candidate_id: str
     rationale: str = Field(default="", max_length=200)
     proposed_label: str = Field(default="", max_length=100)
     proposed_definition: str = Field(default="", max_length=300)
@@ -75,7 +74,6 @@ def _candidate_choices(gap, resolver, limit=5):
                         options.append({'iri': entry.iri, 'label': entry.label,
                                         'definition': entry.definition[:180]})
     elif typ == 'predicate':
-        # Only predicates actually registered by the active ontology profile.
         for key, spec in sorted(resolver.profile.relations.items()):
             if spec.ontology_iri and (key == term or term.replace('_', ' ') in key.replace('_', ' ') or
                                       key.replace('_', ' ') in term.replace('_', ' ')):
@@ -89,10 +87,9 @@ def _candidate_choices(gap, resolver, limit=5):
 
 def approve_mapping(registry_path: Path, *, gap_type: str, group: str,
                     source_term: str, target_iri: str, resolver, reviewer: str) -> dict:
-    """Explicit, auditable approval for a mapping to an *existing* OWL IRI.
+    """Approve a mapping to an existing OWL IRI.
 
-    Not called automatically by the LLM or preflight. Semantic approval must
-    come from a trusted reviewer; this function checks only identifier validity.
+    Never called automatically; a person has to approve it. This only checks the IRI is valid.
     """
     if not reviewer or not reviewer.strip():
         raise ValueError('A reviewer identifier is required for approval')
@@ -120,11 +117,9 @@ def propose_gap_mappings(gaps: dict, resolver, structure: dict, registry_path: P
                          llm=None, enable_llm: bool=False, max_gaps: int=16,
                          batch_size: int=8, paper_id: str='_',
                          auto_resolve: bool=False) -> dict:
-    """Reuses approved entries, optionally queries Claude with bounded gap batches.
+    """Reuse approved answers and optionally ask Claude about a small batch of gaps.
 
-    No Claude call if enable_llm=False. When live calls are disabled and no exact
-    cached response exists, an offline-skipped result is retained rather than
-    triggering a request. No model proposal is approved by this function.
+    No call if enable_llm=False. Offline without a cached answer, the gap is just skipped. Nothing is approved here.
     """
     if max_gaps < 0 or batch_size < 1:
         raise ValueError('max_gaps must be nonnegative and batch_size positive')
@@ -197,7 +192,6 @@ def propose_gap_mappings(gaps: dict, resolver, structure: dict, registry_path: P
     for i in range(0,len(pending),batch_size):
         batch = pending[i:i+batch_size]
         valid = {g['gap_id']:{x['candidate_id']:x for x in g['choices']} for g in batch}
-        # Ontology definitions and IDs are in the task, not free-form model output.
         task = json.dumps({'gaps':batch, 'allowed_special_choices':['NONE','UNCERTAIN']},
                           ensure_ascii=False, sort_keys=True)
         try:
@@ -205,8 +199,6 @@ def propose_gap_mappings(gaps: dict, resolver, structure: dict, registry_path: P
                                task=task, schema=GapDecisions, paper_id=paper_id,
                                max_tokens=max(512, len(batch)*200))
         except Exception as exc:
-            # Never conceal provider errors on a live run. Offline missing cache
-            # is a normal skipped condition; no surprise paid calls.
             from .llm import NoCachedResponse
             if isinstance(exc, NoCachedResponse) or (
                     isinstance(exc, ModuleNotFoundError) and not llm.allow_live_calls):
@@ -264,11 +256,10 @@ def propose_gap_mappings(gaps: dict, resolver, structure: dict, registry_path: P
 
 
 def apply_approved_registry(preflight: dict, proposal_output: dict, resolver) -> dict:
-    """Apply only previously approved, existent OWL IRIs to preflight metadata.
+    """Apply only approved, existing IRIs.
 
-    An accepted *class* mapping is not enough to assert an unknown relation;
-    predicate mapping needs an exact registered property and compatible,
-    source-grounded endpoints. The usual validator runs immediately afterward.
+    A class mapping isn't enough for an unknown relation; that needs a registered property and
+    grounded endpoints. The validator runs right after.
     """
     from copy import deepcopy
     from .context_triples import stable_id
@@ -288,7 +279,7 @@ def apply_approved_registry(preflight: dict, proposal_output: dict, resolver) ->
             source = [ev.get('full_sentence','') for ev in entity.get('evidence', [])]
             gap = {'gap_type':'class','group':typ,'source_term':entity.get('label','')}
             if not verify_mapping(gap, iri, resolver, evidence_sentences=source):
-                continue  # Fingerprints alone do not prove semantic meaning.
+                continue
         if (OntologySemanticIndex.group_for(typ),iri) in resolver.by_iri:
             entity['ontology_alignment']={'iri':iri,'status':'approved_registry',
                                           'method': ('automatic_evidence_policy' if mapping.get('auto_validated') else 'human_approved_mapping_registry')}

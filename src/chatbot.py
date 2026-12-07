@@ -8,11 +8,6 @@ Usage:
 
 Default source "auto": the full-paper packages the master notebook writes
 (data/extractions/<paper>/organization/neo4j_full_paper.json), else the legacy export.
-
-In a notebook:
-    from src.chatbot import GraphChat
-    chat = GraphChat()
-    print(chat.ask("Which materials have magnetoresistance above 100%?")["answer"])
 """
 from __future__ import annotations
 
@@ -191,7 +186,7 @@ def run_tool(kg, name: str, args: dict) -> dict:
         if name == "materials_project_lookup":
             return kg.mp_lookup(args["formula"])
         return {"error": f"unknown tool {name}"}
-    except Exception as exc:  # returned to the model, which can retry with other arguments
+    except Exception as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
@@ -231,7 +226,6 @@ class GraphChat:
                 raise RuntimeError("ANTHROPIC_API_KEY is not set (put it in .env).")
             client = anthropic.Anthropic(api_key=key, max_retries=3)
         self.client = client
-        # System prompt and tool definitions are identical every turn: cache them.
         self._system = [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}]
         self._tools = [dict(t) for t in TOOLS]
         self._tools[-1]["cache_control"] = {"type": "ephemeral"}

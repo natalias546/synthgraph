@@ -1,4 +1,4 @@
-"""Deterministic, evidence-preserving ontology alignment (no LLM/API calls)."""
+"""Rule-based ontology matching (no API calls)."""
 
 from .resolver import OntologyResolver, annotate_validation
 

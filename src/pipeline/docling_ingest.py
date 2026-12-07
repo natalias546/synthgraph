@@ -1,21 +1,16 @@
-"""Stages 1-2 with Docling: PDF -> DoclingDocument -> the pipeline's structure format.
+"""PDF parsing with Docling, converted into the pipeline's structure format.
 
-Docling (IBM) runs a layout model (docling-layout-heron) on every page to find
-titles, section headers, paragraphs, lists, captions, footnotes, formulas, tables
-and pictures, puts them in reading order (handling one/two-column and mixed pages),
-and runs TableFormer to recover table rows/columns/headers. Captions are attached to
-their table/figure. Page headers/footers go to a separate "furniture" layer, and text
-inside figures (axis labels, tick numbers, legends) stays inside the picture.
+Docling finds titles, headings, paragraphs, captions, formulas, tables and figures on each page,
+puts them in reading order and rebuilds table rows and columns. Headers and footers are kept apart.
 
-What this module adds on top:
-  * one reusable converter (models load once per run), options recorded for reproducibility
-  * per-paper outputs: docling.json (full DoclingDocument), figure/table crops as PNG
-  * re-extraction of each text block / table cell from the PDF characters inside Docling's
-    bounding box, keeping superscripts as ^{...} (Docling's text flattens "10^15 cm^-3" to
-    "1015 cm-3"). The re-extracted text is used only when it agrees with Docling's text.
-  * mapping to sections (with roles: methods/results/...), paragraphs, tables and figures
-  * quality flags (tables Docling could not structure -> optional Claude vision fallback)
-  * debug page overlays showing what was detected
+On top of that, this module:
+  * reuses one converter so the models only load once
+  * saves docling.json and PNG crops of figures and tables
+  * re-reads each text block from the PDF characters to keep superscripts (Docling turns
+    "10^15 cm^-3" into "1015 cm-3"), but only uses that text when it agrees with Docling's
+  * maps everything to sections, paragraphs, tables and figures
+  * flags tables Docling couldn't structure
+  * can draw debug overlays of what was detected
 """
 from __future__ import annotations
 
@@ -30,18 +25,18 @@ from .structure import CAPTION, find_title, infer_abstract, role_for
 
 DOCLING_DEFAULTS = {
     "recover_scripts": True,
-    "do_ocr": False,                 # born-digital PDFs don't need OCR; True for scanned pages (slower)
-    "table_mode": "accurate",        # TableFormer "accurate" or "fast"
-    "do_cell_matching": True,        # map table cells back to PDF text cells
-    "heading_hierarchy": True,       # infer heading levels from bookmarks / numbering / font style
-    "picture_classification": True,  # label figures (line chart, photo, diagram, ...); small model
-    "formula_enrichment": False,     # formulas -> LaTeX with a VLM (slow on CPU)
-    "images_scale": 2.0,             # crop resolution (2.0 = 144 dpi)
-    "device": "auto",                # auto | cpu | cuda | mps
+    "do_ocr": False,
+    "table_mode": "accurate",
+    "do_cell_matching": True,
+    "heading_hierarchy": True,
+    "picture_classification": True,
+    "formula_enrichment": False,
+    "images_scale": 2.0,
+    "device": "auto",
     "num_threads": 4,
-    "document_timeout": None,        # seconds per PDF, None = no limit
-    "artifacts_path": None,          # folder of pre-downloaded models (docling-tools models download -o ...)
-    "reextract_text": True,          # re-read text from PDF chars to keep superscripts (see above)
+    "document_timeout": None,
+    "artifacts_path": None,
+    "reextract_text": True,
 }
 
 
@@ -56,7 +51,7 @@ def docling_versions() -> dict:
 
 
 class DoclingParser:
-    """Wraps a DocumentConverter; build once and reuse for all papers."""
+    """Wrapper around Docling's converter. Build it once and reuse it."""
 
     def __init__(self, options: dict | None = None):
         self.options = {**DOCLING_DEFAULTS, **(options or {})}
@@ -83,11 +78,11 @@ class DoclingParser:
                 table_structure_options=TableStructureOptions(
                     mode=TableFormerMode(o["table_mode"]), do_cell_matching=o["do_cell_matching"]),
                 heading_hierarchy_options=HeadingHierarchyOptions(enabled=o["heading_hierarchy"]),
-                generate_parsed_pages=o["heading_hierarchy"],   # needed by the font-style heading signal
+                generate_parsed_pages=o["heading_hierarchy"],
                 do_picture_classification=o["picture_classification"],
                 do_formula_enrichment=o["formula_enrichment"],
                 generate_picture_images=True,
-                generate_page_images=True,      # TableItem.get_image() crops tables from page images
+                generate_page_images=True,
                 images_scale=o["images_scale"],
                 accelerator_options=AcceleratorOptions(device=AcceleratorDevice(o["device"]),
                                                        num_threads=o["num_threads"]),
@@ -104,7 +99,7 @@ class DoclingParser:
         return self._converter
 
     def convert(self, pdf_path: Path, out_dir: Path) -> dict:
-        """Convert one PDF; write docling.json and crops into out_dir; return the ingest record."""
+        """Convert one PDF, save docling.json and crops, and return the ingest record."""
         from docling.datamodel.base_models import ConversionStatus
         from docling_core.types.doc import ImageRefMode
 
@@ -139,7 +134,7 @@ class DoclingParser:
             "docling": self.fingerprint(),
             "status": status,
             "errors": errors,
-            "confidence": conf,                       # mean/low grade: poor | fair | good | excellent
+            "confidence": conf,
             "page_confidence": pages_conf,
             "counts": {"texts": len(doc.texts), "tables": len(doc.tables), "pictures": len(doc.pictures)},
             "docling_json": "docling.json",
@@ -148,17 +143,14 @@ class DoclingParser:
         }
 
 
-# ---------------------------------------------------------------------------
-# Text re-extraction from PDF characters (keeps superscripts)
-# ---------------------------------------------------------------------------
 class CharReader:
-    """Reads text inside a bounding box from the PDF's characters with pdfplumber."""
+    """Read the text inside a box straight from the PDF characters."""
 
     def __init__(self, pdf_path: Path):
         import pdfplumber
         self._pdf = pdfplumber.open(pdf_path)
         self._pages = {}
-        self.glyphs: dict[str, Counter] = {}   # misread character -> what the PDF says (see _learn_glyphs)
+        self.glyphs: dict[str, Counter] = {}
 
     def close(self):
         self._pdf.close()
@@ -181,7 +173,7 @@ class CharReader:
         return join_lines([_line_text(ln)[0] for ln in lines])
 
     def title(self) -> str:
-        """Fallback when Docling labels no title: the largest text on page 1 that reads like a title."""
+        """If Docling didn't find a title, use the biggest title-like text on page 1."""
         from .ingest import _group_lines, _line_text
         chars, _ = self._chars(1)
         sizes = Counter(round(c["size"], 1) for c in chars if c["text"].strip())
@@ -206,8 +198,7 @@ def _agrees(a: str, b: str, threshold: float = 0.9) -> bool:
 
 
 def _same_order(a: str, b: str, max_off: int = 2) -> bool:
-    """Same words in the same order, give or take one word split or joined at a line break.
-    A count, not a ratio: a few moved words in a long paragraph would pass any ratio."""
+    """Same words in the same order, allowing for a word split or joined at a line break."""
     def words(t):
         return [w for w in re.sub(r"\^\{[^}]*\}", " ", t).casefold().split() if re.search(r"[a-z]{3}", w)]
     x, y = words(a), words(b)
@@ -217,21 +208,19 @@ def _same_order(a: str, b: str, max_off: int = 2) -> bool:
     return len(x) + len(y) - 2 * same <= max_off
 
 
-# Latin Extended A/B, plus the rarely used start of the Greek block (U+0370-037F; real Greek letters
-# such as α, β start at U+0386): Docling decodes some fonts' digits and brackets into these.
 EXTENDED_LATIN = re.compile(r"[Ā-ɏͰ-Ϳ]")
 
 
 def _misdecoded(docling_text: str, pdf_text: str) -> bool:
-    """Docling misreads some fonts' digits as Latin Extended letters ("Ni ř In Ř S Ř" for Ni3In2S2);
-    pdfplumber reads the same glyphs correctly. Real accented names (Dvořák) appear in both texts."""
+    """Docling misreads some fonts' digits as accented letters ("Ni ř In Ř S Ř" for Ni3In2S2), while
+    pdfplumber reads them right.
+    """
     odd = set(EXTENDED_LATIN.findall(docling_text))
     return bool(pdf_text) and bool(odd - set(EXTENDED_LATIN.findall(pdf_text)))
 
 
 def _learn_glyphs(docling_text: str, pdf_text: str, glyphs: dict) -> None:
-    """Align the two texts and record which character each misread one stands for (ŗ -> 1).
-    Only one-to-one substitutions count, so a reordered line in the PDF text teaches nothing."""
+    """Line up the two texts and note which character each misread one should be (ŗ -> 1)."""
     keep = set(EXTENDED_LATIN.findall(pdf_text))
     a, b = docling_text.replace(" ", ""), pdf_text.replace(" ", "")
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
@@ -247,8 +236,7 @@ def _apply_glyphs(text: str, glyphs: dict) -> str:
 
 
 def _prime_glyphs(doc, reader) -> None:
-    """Learn the misread characters from the whole paper before building any text, so the first
-    blocks (title, abstract) are repaired as well as the later ones."""
+    """Learn the misread characters from the whole paper first, so the title and abstract get fixed too."""
     if reader is None:
         return
     for item in doc.texts:
@@ -259,13 +247,10 @@ def _prime_glyphs(doc, reader) -> None:
 
 
 def _fix_glyphs(text: str, reader) -> str:
-    """Captions have no box of their own here; apply what the paper's text blocks taught."""
+    """Captions don't have their own box, so use what the rest of the paper taught us."""
     return _apply_glyphs(text, reader.glyphs) if reader is not None and reader.glyphs else text
 
 
-# ---------------------------------------------------------------------------
-# DoclingDocument -> structure
-# ---------------------------------------------------------------------------
 def _boxes(item, doc) -> list[dict]:
     out = []
     for p in item.prov or []:
@@ -276,7 +261,7 @@ def _boxes(item, doc) -> list[dict]:
 
 
 def _page_texts(pages: list[int], parts: list[str]) -> list[dict] | None:
-    """Per-page pieces of a block that crosses a page break (None for single-page blocks)."""
+    """Pieces of a block that runs across a page break (None if it's on one page)."""
     if len(set(pages)) < 2:
         return None
     merged: dict[int, list[str]] = {}
@@ -286,7 +271,7 @@ def _page_texts(pages: list[int], parts: list[str]) -> list[dict] | None:
 
 
 def _restore_unit_powers(text, glyph_text):
-    """Transfer raised/lowered runs when the surrounding PDF characters match uniquely."""
+    """Copy over superscript/subscript runs when the PDF characters match exactly once."""
     offsets = [i for i,c in enumerate(text) if not c.isspace()]
     flat = "".join(text[i] for i in offsets)
     glyphs = re.sub(r"\s+", "", glyph_text)
@@ -315,7 +300,7 @@ def _restore_unit_powers(text, glyph_text):
 
 
 def _native_scripts(item, doc):
-    """Read inline script runs without flattening unrelated child blocks."""
+    """Read inline sub/superscripts without merging unrelated child blocks."""
     runs = []
     marked = False
     for ref in getattr(item, "children", []):
@@ -339,7 +324,6 @@ def _best_text(item, doc, reader: CharReader | None, scripts: bool = True) -> tu
     raw = item.text or ""
     base = clean_text(dehyphenate(raw))
     pages = [p.page_no for p in item.prov or []]
-    # Docling records which characters of the block sit on which page (charspan).
     base_pages = _page_texts(pages, [dehyphenate(raw[p.charspan[0]:p.charspan[1]]) for p in item.prov or []])
     if reader is None or not item.prov:
         return base, "docling", base_pages
@@ -349,7 +333,6 @@ def _best_text(item, doc, reader: CharReader | None, scripts: bool = True) -> tu
     re_text = clean_text(join_lines(parts))
     src = "docling"
     if _misdecoded(base, re_text):
-        # Keep Docling's reading order; swap the misread characters for what the PDF says.
         _learn_glyphs(base, re_text, reader.glyphs)
         fixed = _apply_glyphs(base, reader.glyphs)
         if _misdecoded(fixed, re_text):
@@ -359,8 +342,6 @@ def _best_text(item, doc, reader: CharReader | None, scripts: bool = True) -> tu
             base, src = fixed, "docling+glyph_fix"
             base_pages = [{**pt, "text": _apply_glyphs(pt["text"], reader.glyphs)} for pt in base_pages] \
                 if base_pages else None
-    # The re-read keeps superscripts, but its line grouping can scramble words around sub/superscripts
-    # or drop spaces; use it only when its words come in the same order as Docling's.
     if scripts and "^{" in re_text and _agrees(re_text, base) and _same_order(re_text, base):
         return re_text, "pdf_chars", _page_texts(pages, parts)
     if scripts and ("^{" in re_text or "_{" in re_text):
@@ -374,7 +355,7 @@ def _best_text(item, doc, reader: CharReader | None, scripts: bool = True) -> tu
 
 
 def _table_grid(table, doc, reader: CharReader | None) -> tuple[list[list[str]], int]:
-    """Cell texts row by row (merged cells repeated); re-extract cells to keep superscripts."""
+    """Table cells row by row (merged cells repeated), re-read to keep superscripts."""
     grid = table.data.grid
     rows, upgraded = [], 0
     page_no = table.prov[0].page_no if table.prov else None
@@ -412,7 +393,6 @@ def _table_quality(rows: list[list[str]]) -> dict:
     n_cols = max((len(r) for r in rows), default=0)
     cells = [c for r in rows for c in r]
     empty = sum(1 for c in cells if not c.strip()) / len(cells) if cells else 1.0
-    # A 2-column table can hide numerous scientific parameters in one flattened cell.
     composite = any(len(c) > 160 and len(re.findall(r"(?:\b(?:a|b|c|density|volume|space group|parameter|coordinate)\b|=)", c, re.I)) >= 4 for c in cells)
     needs = n_rows < 2 or n_cols < 2 or empty > 0.5 or composite
     return {"rows": n_rows, "cols": n_cols, "empty_fraction": round(empty, 2),
@@ -430,7 +410,7 @@ def _classification(pic) -> dict | None:
 
 
 def structure_from_docling(doc, ingest: dict, pdf_path: Path | None = None) -> dict:
-    """Map a DoclingDocument to {title, sections, paragraphs, tables, figures, ...}."""
+    """Turn a Docling document into {title, sections, paragraphs, tables, figures, ...}."""
     from docling_core.types.doc import DocItemLabel
     from docling_core.types.doc.document import PictureItem, SectionHeaderItem, TableItem, TextItem, TitleItem
 
@@ -495,7 +475,7 @@ def structure_from_docling(doc, ingest: dict, pdf_path: Path | None = None) -> d
                 heading = _best_text(item, doc, reader, scripts=False)[0]
                 if not title and page == 1 and current["role"] == "front_matter" and len(sections) == 1 \
                         and role_for(heading) is None and len(heading.split()) > 4:
-                    title = heading   # some papers' titles are detected as headers
+                    title = heading
                     continue
                 new_section(heading, max(1, int(item.level or 1)), page)
                 continue
@@ -522,10 +502,6 @@ def structure_from_docling(doc, ingest: dict, pdf_path: Path | None = None) -> d
                 head = f"[{label.capitalize()}" + (f" | {cls['class']}" if cls else "") + "]"
                 p = add_par("figure", f"{head} {cap}".strip(), item, caption=cap, caption_of=label,
                             classification=cls, crop=crops.get(ref))
-                # Docling does not expose the raster graph's axis text in its
-                # caption. Embedded PDF vector labels may still be extractable.
-                # Keep them separate from verified axis labels: multiple panels,
-                # legends and tick labels can share the picture bounding box.
                 picture_text = ""
                 if reader and p.get("boxes"):
                     try:
@@ -574,7 +550,6 @@ def structure_from_docling(doc, ingest: dict, pdf_path: Path | None = None) -> d
         if reader:
             reader.close()
 
-    # Nature-style papers have no "Abstract" header for Docling to find.
     abstract = infer_abstract(sections, paragraphs)
 
     roles = sorted({s["role"] for s in sections})
@@ -611,9 +586,6 @@ def load_docling_document(path: Path):
     return DoclingDocument.load_from_json(Path(path))
 
 
-# ---------------------------------------------------------------------------
-# Debug overlays: draw what was detected on each page
-# ---------------------------------------------------------------------------
 KIND_COLORS = {"text": "#2563eb", "list_item": "#0891b2", "caption": "#d97706", "table": "#16a34a",
                "figure": "#dc2626", "formula": "#7c3aed", "footnote": "#64748b", "reference": "#94a3b8",
                "code": "#0f766e", "heading": "#db2777"}
@@ -621,7 +593,7 @@ KIND_COLORS = {"text": "#2563eb", "list_item": "#0891b2", "caption": "#d97706", 
 
 def render_debug_pages(pdf_path: Path, structure: dict, doc, out_dir: Path, pages: list[int] | None = None,
                        resolution: int = 100) -> list[Path]:
-    """Write one PNG per page with boxes for paragraphs, tables, figures and headings."""
+    """Save one PNG per page with boxes around paragraphs, tables, figures and headings."""
     import pdfplumber
 
     from docling_core.types.doc.document import SectionHeaderItem, TitleItem

@@ -1,15 +1,12 @@
-"""Read-only ontology neighborhoods for scientific role and mapping validation.
+"""Read-only ontology lookups for checking roles and mappings.
 
-OWL hierarchies form DAGs, not simple trees. This index never asserts class
-identity on the basis of a shared superclass, label similarity, or domain/range.
+Sharing a parent, a similar label or a domain/range never makes two classes the same.
 """
 from __future__ import annotations
 from functools import lru_cache
 from collections import defaultdict
 from ..ontology_resolver.resolver import normalize
 
-# These are *pipeline semantic roles* mapped to active ontology PROFILE groups.
-# They are not proposed OWL classes.
 ROLE_GROUPS = {
     'material': 'material', 'product': 'material', 'sample': 'sample', 'process_step': 'process',
     'measurement': 'property', 'measured_property': 'property',
@@ -52,7 +49,7 @@ class OntologySemanticIndex:
         return tuple(sorted(seen))
 
     def exact_class(self, term: str, group: str):
-        """Only unique explicit matches; never auto-accept semantic synonyms."""
+        """Only unique exact matches; synonyms aren't auto-accepted."""
         group = self.group_for(group)
         if group not in self.resolver.entries:
             return None
@@ -63,7 +60,7 @@ class OntologySemanticIndex:
                 'status': 'exact_match', 'method': result.get('method', 'exact')}
 
     def broad_class(self, group: str):
-        """Return a supported PROFILE class only if its exact generic label is unique."""
+        """Return a profile class only if its exact label is unique."""
         group = self.group_for(group)
         generic = {
             'material': ('Material', 'Chemical Material'),
@@ -76,9 +73,6 @@ class OntologySemanticIndex:
             matches = {e.iri: e for e in self.resolver.entries.get(group, [])
                        if normalize(e.label) == normalize(term)}
             if len(matches) > 1:
-                # A real materials ontology may contain homonymous Material
-                # classes in overlapping namespaces. Prefer an explicitly
-                # declared root of THIS extraction profile over name ranking.
                 specified = set(self.resolver.profile.raw.get('entity_groups', {})
                                 .get(group, {}).get('roots', []))
                 roots = {iri: entry for iri, entry in matches.items() if iri in specified}
@@ -91,7 +85,7 @@ class OntologySemanticIndex:
         return None
 
     def registered_relation(self, relation: str, subject_group: str, object_group: str):
-        """Use registered semantics only, with both endpoints explicitly typed."""
+        """Use registered relations only, with both ends typed."""
         spec = self.relations.get(relation)
         if not spec or not spec.ontology_iri:
             return None
@@ -102,13 +96,13 @@ class OntologySemanticIndex:
         return spec.ontology_iri
 
     def is_subclass_of(self, descendant: str | None, parent: str | None) -> bool:
-        """Conservative DAG check, not equivalence by a shared ancestor."""
+        """Simple parent check, not equality by shared ancestor."""
         if not descendant or not parent: return False
         if descendant == parent: return True
         return parent in self.ancestors(descendant)
 
     def exact_existing_property(self, term: str, *, kind: str | None = None) -> dict | None:
-        """Return unique exact property only; related synonyms are not proof."""
+        """Only a unique exact property; related synonyms don't count."""
         matches = [self.ontology.properties[iri] for iri in self._property_labels.get(normalize(term), ())
                    if iri in self.ontology.properties and
                    (kind is None or self.ontology.properties[iri].kind == kind)] if self.ontology else []
@@ -119,7 +113,7 @@ class OntologySemanticIndex:
                 'verification':'unique_exact_active_owl_property_label'}
 
     def record_relation(self, name: str) -> dict | None:
-        """Existing OWL declaration registered outside the LLM 12-relation enum."""
+        """An existing OWL property that's outside the model's 12-relation list."""
         spec = self.record_relations.get(name)
         if not spec or not self.ontology: return None
         prop = self.ontology.properties.get(spec.get('ontology_property'))
@@ -128,7 +122,6 @@ class OntologySemanticIndex:
         if (spec.get('subject_class') and spec['subject_class'] not in self.ontology.classes or
             spec.get('object_class') and spec['object_class'] not in self.ontology.classes):
             return None
-        # A profile can narrow a property's domain/range, not contradict it.
         if any(not self.is_subclass_of(spec.get('subject_class'), d) for d in prop.domain):
             return None
         if spec.get('object_class') and any(not self.is_subclass_of(spec['object_class'],r)
@@ -158,7 +151,7 @@ class OntologySemanticIndex:
         return self.resolver._suggestions(g, term, limit=n) if g in self.resolver.entries else []
 
     def proposed_parent(self, kind: str) -> dict:
-        """A suggestion, never a new OWL axiom or confirmed equivalence."""
+        """A suggestion, never a new axiom or confirmed match."""
         g = self.group_for(kind)
         node = self.broad_class(g)
         return {'category': g or 'unclassified',
@@ -168,19 +161,14 @@ class OntologySemanticIndex:
 
 def exact_semantic_graph_relation(index: OntologySemanticIndex, role: str,
                                   subject: dict, obj: dict) -> dict | None:
-    """Evidence graph roles → exact EXISTING OWL relations, never a new IRI.
+    """Map graph roles to existing OWL relations. Never makes a new IRI.
 
-    OWL domain and range establish structural compatibility, NOT the truth of
-    the particular source assertion.  A graph link remains provisional until a
-    separate evidence/semantic validator positively accepts it.
+    Domain and range only show the edge fits; it stays tentative until the validator accepts it.
     """
     subcls = subject.get('ontology_class_iri')
     objcls = obj.get('ontology_class_iri')
     if not subcls or not objcls or not index.ontology:
         return None
-    # Prefer active read-only record vocabulary with declared endpoint types.
-    # Internal graph verbs are mapped to EXISTING record-level OWL properties
-    # only when their record classes satisfy the active ontology declaration.
     existing_record_roles={
         'has_process':'has_process_description',
         'has_measurement':'has_measurement_record',
@@ -191,8 +179,6 @@ def exact_semantic_graph_relation(index: OntologySemanticIndex, role: str,
     rel = index.verify_record_relation(existing_record_roles.get(role,role),subcls,objcls)
     if rel:
         return rel
-    # Only a unique exact OWL property label/local name is a safe independent
-    # mapping. Similar synonyms and inferred aliases are proposals, not proofs.
     lookup_terms=(role,role.replace('_',' '))
     matches={}
     for term in lookup_terms:
@@ -206,5 +192,4 @@ def exact_semantic_graph_relation(index: OntologySemanticIndex, role: str,
     if any(not index.is_subclass_of(objcls,r) for r in candidate.get('range',())
            if r in index.ontology.classes):
         return None
-    # Unknown untyped endpoints must not pass via a permissive OWL range.
     return {**candidate,'verification':'unique_exact_existing_owl_property_and_typed_endpoints'}

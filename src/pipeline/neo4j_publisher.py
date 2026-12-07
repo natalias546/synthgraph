@@ -1,10 +1,7 @@
-"""Explicit, idempotent publication of reviewed SynthGraph JSONL to Neo4j.
+"""Publish the legacy JSONL graph to Neo4j. Safe to run more than once.
 
-Read a single scientific_fact_store projection (canonical + candidates). This
-publisher does not call an LLM or decide scientific validity. Unvalidated
-statements remain reified candidate nodes, never scientific direct edges.
-
-Requires `pip install neo4j` only for a real upload. Defaults to dry run.
+This doesn't call a model or judge the science. Unvalidated statements stay as candidate nodes.
+You only need `pip install neo4j` for a real upload; it does a dry run by default.
 """
 from __future__ import annotations
 
@@ -29,7 +26,6 @@ def _rows(path):
 
 
 def _edge_key(row):
-    # Do not depend on JSONL line order, which can change when a paper reruns.
     stable = {'src':row['start']['id'], 'dst':row['end']['id'],
               'type':row['label'], 'paper':row.get('properties',{}).get('paper_id'),
               'statement':row.get('properties',{}).get('statement_id'),
@@ -42,7 +38,7 @@ def _edge_key(row):
 
 
 def load_graph_package(graph_dir: Path) -> dict:
-    """Load both status projections; reject unsafe graph labels and missing ends."""
+    """Load both outputs and reject bad labels or edges with missing ends."""
     root = Path(graph_dir)
     by_node, by_edge = {}, {}
     sources = [(root, 'canonical'), (root/'candidates', 'candidate')]
@@ -60,7 +56,6 @@ def load_graph_package(graph_dir: Path) -> dict:
             props = n.get('properties') or {}
             if not isinstance(props,dict):
                 raise ValueError('Invalid node properties')
-            # Candidate entities should never overwrite accepted metadata.
             if key not in by_node or tier=='canonical':
                 by_node[key]={'key':key,'labels':list(dict.fromkeys(labels)),
                               'props':{**props,'kg_key':key,'publisher_managed':True}}
@@ -82,14 +77,12 @@ def load_graph_package(graph_dir: Path) -> dict:
              e['src'] not in by_node or e['dst'] not in by_node]
     if unknown:
         raise ValueError(f'Graph has {len(unknown)} relationships with missing node endpoints')
-    # Source graph has more than one paper, and a material can be shared.
     return {'nodes':list(by_node.values()),'edges':list(by_edge.values()),
             'summary':{'nodes':len(by_node),'relationships':len(by_edge),
                        'tiers':dict(Counter(x['props']['publication_tier'] for x in by_edge.values()))}}
 
 
 def _write_node(tx, row):
-    # Labels are constrained by a strict ASCII allowlist in load_graph_package.
     labels = ''.join(':' + x for x in row['labels'] if x != 'KGNode')
     query = ('MERGE (n:KGNode {kg_key:$key}) SET n += $props '
              'REMOVE n:ScientificStatementCandidate:SourceAssertionCandidate:ScientificStatement '
@@ -105,8 +98,6 @@ def _write_edge(tx, row):
 
 
 def _retire_edges(tx, paper_id, allowed_keys):
-    # Only publisher-managed, paper-associated edges are retired. Never delete
-    # ontology hierarchy edges or external Neo4j data.
     tx.run('MATCH ()-[r]->() WHERE r.publisher_managed = true '
            'AND r.paper_id = $paper AND NOT r.edge_key IN $keys DELETE r',
            paper=paper_id, keys=allowed_keys).consume()
@@ -115,11 +106,9 @@ def _retire_edges(tx, paper_id, allowed_keys):
 def publish_graph(graph_dir: Path, *, uri: str|None=None, user: str|None=None,
                   password: str|None=None, database: str|None=None,
                   dry_run: bool=True, driver=None) -> dict:
-    """Explicit publication. No network connection in dry_run mode.
+    """Publish to Neo4j. dry_run (the default) doesn't connect at all.
 
-    For a real publish, set dry_run=False and supply NEO4J_URI, NEO4J_USER,
-    NEO4J_PASSWORD or equivalent explicit args. No credentials are persisted.
-    An injected driver is allowed for offline tests.
+    For a real publish set dry_run=False and pass NEO4J_URI, NEO4J_USER and NEO4J_PASSWORD. Credentials aren't saved.
     """
     package=load_graph_package(graph_dir)
     summary={'dry_run':bool(dry_run), **package['summary'],
@@ -140,17 +129,13 @@ def publish_graph(graph_dir: Path, *, uri: str|None=None, user: str|None=None,
         driver=GraphDatabase.driver(uri, auth=(user,password))
         created_driver=True
     try:
-        # Fails before publication if connection is unavailable or credentials invalid.
         with driver.session(database=database) as session:
             session.run('CREATE CONSTRAINT kg_node_key IF NOT EXISTS FOR (n:KGNode) '
                         'REQUIRE n.kg_key IS UNIQUE').consume()
-            # First create the complete shared node set, then the edges.
             for row in package['nodes']:
                 session.execute_write(_write_node,row)
             for row in package['edges']:
                 session.execute_write(_write_edge,row)
-            # Remove stale previous edges for the papers in this package.
-            # (Leave other papers' relations untouched.)
             papers=set()
             for n in package['nodes']:
                 if n['labels'] and 'Paper' in n['labels']:

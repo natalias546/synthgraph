@@ -1,8 +1,7 @@
-"""Revalidate authoritative stores immediately before graph packaging/publish.
+"""Recheck the stores right before packaging or publishing.
 
-A reviewed Markdown file is not scientific proof. Publishing is permitted when
-all canonical statements still pass the current local validation policy and
-unresolved candidates are segregated. No API, database, or ontology changes.
+A reviewed Markdown file isn't proof. Publishing is fine when every canonical statement still passes
+validation and the unresolved ones are kept separate.
 """
 from __future__ import annotations
 from collections import Counter
@@ -46,8 +45,6 @@ def assess_publication(store: dict) -> dict:
         subj = st.get('subject', {});obj = st.get('object', {})
         if saved_status == 'auto_accepted' and (not subj.get('id') or not obj.get('id')):
             blockers.append({'statement_id':sid,'reason':'canonical_missing_endpoint'})
-        # Exact repeated assertion in same epistemic/condition scope indicates
-        # a deduplication failure, not evidence of independent validation.
         if subj.get('id') and obj.get('id') and saved_status == 'auto_accepted':
             k=(st.get('kind'), subj['id'], st.get('predicate',{}).get('semantic_relation'),
                obj['id'], repr(st.get('qualifiers') or {}),
@@ -58,7 +55,6 @@ def assess_publication(store: dict) -> dict:
                 seen[k]=sid
     if duplicates:
         blockers.append({'reason':'duplicate_canonical_relationships','duplicates':duplicates})
-    # A canonical statement cannot exist twice under the same ID.
     ids=[s.get('statement_id') for s in original]
     if len(ids)!=len(set(ids)):
         blockers.append({'reason':'duplicate_statement_identifiers'})

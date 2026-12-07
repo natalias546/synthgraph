@@ -1,4 +1,4 @@
-"""Retrieve repeated transport values without treating their identity as established."""
+"""Find transport values repeated across passages, without assuming they're the same thing."""
 import re
 from .scientific_context import quantities
 from .organization.organizer import value_from_quote

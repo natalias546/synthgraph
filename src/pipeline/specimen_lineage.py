@@ -1,4 +1,4 @@
-"""Specimen identity is mention-scoped, never deduplicated by composition."""
+"""Each specimen mention is its own thing; we never merge them by composition."""
 import re
 from .scientific_event_frames import stable_id, span
 from .scientific_formula import find_formula_mentions

@@ -1,6 +1,6 @@
-"""Add an RDF Turtle extension to the last, already-restructured v11 RDF/XML OWL.
+"""Add the claim provenance extension (Turtle) to the v11 OWL file.
 
-Do not apply twice. This generator intentionally does not alter existing triples.
+Only run this once. Existing triples are left alone.
 Run: python scripts/build_claim_provenance_owl.py [--source ...] [--destination ...]
 """
 from pathlib import Path
@@ -14,7 +14,6 @@ def build(source:Path,extension:Path,destination:Path)->None:
     if b'https://w3id.org/matsci/ontology/evidence/ClaimAttributionRecord' in content:
         raise ValueError('This extension is already in the OWL')
     g=Graph().parse(str(extension),format='turtle')
-    # rdflib output is a self-contained rdf:RDF element; inject only its body.
     xml=g.serialize(format='xml',encoding='utf-8')
     marker=b'<rdf:RDF'
     a=xml.find(marker)

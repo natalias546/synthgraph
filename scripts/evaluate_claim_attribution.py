@@ -1,12 +1,9 @@
-"""Evaluate provenance detection with HUMAN-labeled assertions across papers.
+"""Score claim attribution against hand-labeled data.
 
-Gold JSONL rows: {"paper_id":"...","evidence_id":"P0001:s1",
-                  "claim_origin":"current_study|cited_study|undetermined|..."}
-Prediction JSONL rows: same paper_id,evidence_id and claim_origin; optionally
-one row per assertion_id when clauses are aligned and reviewed.
+Gold rows: {"paper_id":"...","evidence_id":"P0001:s1","claim_origin":"current_study|cited_study|undetermined|..."}
+Prediction rows use the same fields.
 
-This script never generates gold labels. Use it on independently reviewed papers
-for precision, recall, confusion matrices and coverage, not calibration guesses.
+This doesn't create labels. Run it on papers someone has already reviewed.
 """
 from collections import Counter
 from pathlib import Path

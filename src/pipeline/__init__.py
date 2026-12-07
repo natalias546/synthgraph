@@ -1,1 +1,1 @@
-"""Pipeline internals used by src/extract.py, src/load_graph.py and the notebook."""
+"""Pipeline code used by the notebook and the scripts."""

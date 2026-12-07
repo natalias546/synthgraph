@@ -1,4 +1,4 @@
-"""Mapping-level dependency snapshots, independent of broad pipeline-stage caches."""
+"""Snapshots of what each mapping depends on, separate from the stage caches."""
 from __future__ import annotations
 
 from .io_utils import sha256_json
@@ -38,7 +38,7 @@ def record_by_id(resolved: dict, record_id: str):
 
 
 def source_hash(record_id, resolved: dict, structure: dict):
-    """Fingerprint only cited source paragraphs, not the entire paper."""
+    """Fingerprint only the cited paragraphs, not the whole paper."""
     r = record_by_id(resolved, record_id)
     if r is None:
         return sha256_json([])
@@ -49,7 +49,7 @@ def source_hash(record_id, resolved: dict, structure: dict):
 
 
 def neighborhood_hash(report, resolver):
-    """Only matched/possible IRIs and this term's exact hits; unrelated OWL edits do not invalidate."""
+    """Only the IRIs and hits for this term, so unrelated OWL edits don't invalidate it."""
     group, term = report.get('group'), report.get('term')
     entries = []
     if group in resolver.entries:

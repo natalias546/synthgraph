@@ -1,4 +1,4 @@
-"""Offline, symmetric structural / evidence / semantic checks for scientific facts."""
+"""Offline checks on structure, evidence and meaning for extracted facts."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -7,19 +7,18 @@ from .scientific_quality import scientific_assertion_issues
 
 
 def _record_issues(statement: dict, entities: dict) -> list[str]:
-    """Independently verify the typed-record construction before promotion.
+    """Double-check how a record was built before promoting it.
 
-    This guards against a cached/LLM-edited record that kept a stale ontology
-    IRI after its scientific meaning, entity identity, or numerical value changed.
+    Catches cached or edited records that kept an old IRI after their meaning or value changed.
     """
     record = statement.get('typed_record') or {}
     if not record: return []
     kind = record.get('kind')
     if kind == 'measurement_event':
-        return []  # faithful condition-only event; no value assertion to promote
+        return []
     if kind not in ('fit','measurement','process_output'):
         return ['unknown_typed_record_kind']
-    if kind == 'process_output': return []  # Existing structural rules still apply.
+    if kind == 'process_output': return []
     issues = []
     try:
         value = float(record['value'])
@@ -57,12 +56,10 @@ def _record_issues(statement: dict, entities: dict) -> list[str]:
     return sorted(set(issues))
 
 def validate_statements(preflight: dict, *, allow_promote: bool = True) -> dict:
-    """Check *record* validity, not experimental truth.
+    """Check that a record is valid (not that the experiment is right).
 
-    A named, typed and mapped edge may enter canonical graph only if its subject
-    and object are source-backed entities, evidence spans are literal, the
-    assertion is not hedged/cited, and no blocking issue remains. Bare clause
-    splitting, model confidence, or an LLM selection never proves a new edge.
+    A typed edge can only go in the main graph if both ends come from the source, the quotes are exact,
+    it isn't hedged or cited, and nothing is blocking it. Model confidence never counts as proof.
     """
     out = deepcopy(preflight)
     by_id = {e["entity_id"]: e for e in out.get("entities", [])}
@@ -105,7 +102,6 @@ def validate_statements(preflight: dict, *, allow_promote: bool = True) -> dict:
                     "scientific_role_issues": scientific_issues,
                     "scientific_role_validated": not scientific_issues,
                     "verified_semantic_truth": False})
-        # Scientific source testimony remains marked as *reported*, not proven.
     out["summary"]["canonical_statements"] = sum(s["validation"]["graph_status"] == "auto_accepted"
                                                     for s in out.get("statements", []))
     out["summary"]["candidate_statements"] = sum(s["validation"]["graph_status"] != "auto_accepted"
@@ -114,11 +110,7 @@ def validate_statements(preflight: dict, *, allow_promote: bool = True) -> dict:
 
 
 def write_preflight_rdf(preflight: dict, path: Path) -> int:
-    """RDF statement records with provenance; no unverified domain triples.
-
-    Uses existing OWL object predicate IRIs *only* for fully validated mapped
-    edges. Unknown relations are literal candidates and never minted into OWL.
-    """
+    """RDF statements with their sources. Only fully validated edges use OWL properties."""
     from rdflib import Graph, Namespace, Literal, URIRef
     from rdflib.namespace import RDF, RDFS, XSD, PROV
     import json
@@ -165,9 +157,6 @@ def write_preflight_rdf(preflight: dict, path: Path) -> int:
                 subj, obj, pred = ref("entity", su), ref("entity", ob), URIRef(predicate_iri)
                 g.add((node, RDF.subject, subj));g.add((node, RDF.predicate, pred));g.add((node, RDF.object, obj))
                 g.add((subj, pred, obj))
-                # The fitting record's value is a SECOND verified record edge.
-                # It is not represented by a fabricated OWL predicate or by
-                # using a numeric literal as an object-property endpoint.
                 for link in (s.get('typed_record') or {}).get('required_links', []):
                     if (link.get('subject_id') and link.get('object_id') and
                         link.get('predicate_iri')):
@@ -179,7 +168,7 @@ def write_preflight_rdf(preflight: dict, path: Path) -> int:
 
 
 def optional_shacl_check(rdf_file: Path, shapes_file: Path) -> dict:
-    """Use pySHACL if installed. No network access or paid API calls."""
+    """Run pySHACL if it's installed. No network or paid calls."""
     try:
         from pyshacl import validate
     except ImportError:

@@ -1,4 +1,4 @@
-"""Validate the archived corpus or restore the reviewed graphs to Neo4j."""
+"""Check the archived papers, or load them into Neo4j with --publish."""
 import argparse
 import gzip
 import hashlib

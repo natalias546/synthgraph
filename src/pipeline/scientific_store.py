@@ -1,4 +1,4 @@
-"""Single authoritative store; validated/candidate files are derived views only."""
+"""The one main store; the validated and candidate files are just views of it."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -9,8 +9,6 @@ def consolidate_store(merged: dict, *, gap_report: dict|None=None,
                       proposals: dict|None=None, preserve_provisional: bool=True) -> dict:
     result = deepcopy(merged)
     result['version'] = '3.1-universal-semantic-graph'
-    # Keep one canonical RDF-compatible semantic graph. Human-readable text
-    # and gap categories below are generated VIEWS, never competing stores.
     if result.get('semantic_graph'):
         from .scientific_semantic_graph import render_semantic_statements, graph_alignment_diagnostics
         evidence_index={e.get('evidence_id'):e.get('full_sentence')
@@ -41,7 +39,7 @@ def consolidate_store(merged: dict, *, gap_report: dict|None=None,
         else:
             tier='excluded'
         s['publication'] = {'tier':tier, 'eligible':tier == 'canonical' or (tier == 'candidate' and preserve_provisional),
-                            'requires_review':False,  # no mandatory human gate
+                            'requires_review':False,
                             'optional_scientific_review_recommended':tier!='canonical',
                             'validation_status':status}
         applicable = []

@@ -1,5 +1,4 @@
-"""Build additive literature extraction extension, and a dependency-safe cleaned OWL.
-Does not edit schemas.py or the source ontology.
+"""Build the literature extraction extension and a cleaned copy of the OWL.
 
 Usage:
 python build_extension.py /path/to/matsci-v10-literature-materials-project-enriched.owl /output/directory
@@ -21,8 +20,6 @@ PMD = Namespace('https://w3id.org/pmd/co/')
 BFO = Namespace('http://purl.obolibrary.org/obo/')
 RDFXML_CLOSER = b'</rdf:RDF>'
 
-# Use an information-content root because these are descriptions of application use,
-# not the application process itself (e.g., OpticalApplication is already a planned process).
 APP_CLASSES = {
  'MaterialsApplication':(None, 'materials application', 'An informational description of a reported, proposed, or intended use of a material; not proof that the application has been demonstrated.'),
  'ElectronicApplication':('MaterialsApplication','electronic application','Use of a material in electronic components, devices or circuits.'),
@@ -56,7 +53,6 @@ APP_CLASSES = {
  'EnvironmentalRemediationApplication':('MaterialsApplication','environmental remediation application','Use in removing, immobilizing or transforming environmental contaminants.'),
  'RadiationShieldingApplication':('MaterialsApplication','radiation shielding application','Use for attenuation or protection against ionizing radiation.'),
 }
-# These classes organize extracted *mentions/records*, not the external physical entities themselves.
 SCI_CLASSES = {
  'ScientificContextRecord':(str(LIT.ScientificExtractionRecord),'scientific context record','An evidence-linked informational record for concepts that do not fit the primary material/process/technique/property slots.'),
  'ScientificPhenomenonMention':('ScientificContextRecord','scientific phenomenon mention','Mention of an observed or predicted physical/chemical phenomenon.'),
@@ -135,7 +131,6 @@ def build_graph():
  for key,(domain,ran,comment) in DATA_PROPS.items():
   uri=EX[key];g.add((uri,RDF.type,OWL.DatatypeProperty));g.add((uri,RDFS.label,Literal(key,lang='en')));g.add((uri,RDFS.comment,Literal(comment,lang='en')))
   g.add((uri,RDFS.domain,EX[domain]));g.add((uri,RDFS.range,ran))
- # Cross-references to existing domain terms; no new subclass assertions for processes masquerading as uses.
  g.add((EX.PhotonicApplication,RDFS.seeAlso,URIRef(BASE+'OpticalApplication')))
  g.add((EX.BiomedicalMaterialApplication,RDFS.seeAlso,URIRef(BASE+'BiomedicalApplication')))
  g.add((EX.ScientificInstrumentMention,RDFS.seeAlso,URIRef(BASE+'MeasuringDevice')))
@@ -146,7 +141,7 @@ def build_graph():
 
 
 def safe_deprecated(source):
- """Identify only rdf:Description subjects explicitly marked deprecated and with zero incoming rdf:resource mentions."""
+ """Find deprecated rdf:Description subjects that nothing else points to."""
  root='{http://www.w3.org/1999/02/22-rdf-syntax-ns#}';owl='{http://www.w3.org/2002/07/owl#}'
  deprecated={}
  for _,el in ET.iterparse(str(source),events=('end',),tag=root+'Description',huge_tree=True):
@@ -171,7 +166,6 @@ def safe_deprecated(source):
 
 
 def xml_fragment(g):
- # Existing RDF/XML defines the rdf/rdfs/owl prefixes, so no new XML namespaces are required.
  preds=[RDF.type,RDFS.label,RDFS.comment,RDFS.subClassOf,RDFS.subPropertyOf,RDFS.domain,RDFS.range,RDFS.seeAlso,OWL.versionInfo]
  nsmap={str(RDF):'rdf',str(RDFS):'rdfs',str(OWL):'owl'}
  bysub=defaultdict(list)
@@ -193,8 +187,6 @@ def xml_fragment(g):
 
 
 def make_output(source:Path,out:Path,g:Graph,deprec:set):
- # Editing line-by-line preserves the remaining 164 MB RDF/XML bytes exactly.
- # We only skip a subject's top-level rdf:Description if it is unreferenced.
  frag=xml_fragment(g)
  start_re=re.compile(br'^\s*<rdf:Description rdf:about="([^"]+)"')
  n_skip=0; count_subjects=Counter();skipping=False
@@ -245,7 +237,6 @@ def main():
   for _,el in ET.iterparse(f,events=('end',),tag='{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description',huge_tree=True):
    el.clear()
    while el.getprevious() is not None:del el.getparent()[0]
- # Parse standalone TTL to confirm.
  test=Graph();test.parse(base,format='turtle')
  assert len(test)==len(g)
  print(json.dumps({k:manifest[k] for k in ['source_bytes','result_bytes','new_classes','new_object_properties','new_datatype_properties','extension_triples']},indent=2))

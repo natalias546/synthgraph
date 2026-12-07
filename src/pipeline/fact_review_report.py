@@ -1,4 +1,4 @@
-"""Obsidian-compatible Markdown, generated from the authoritative fact store."""
+"""Markdown report (works in Obsidian) built from the fact store."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ def _safe(value):
 
 
 def _rdf_preview(paper_id: str, st: dict) -> str:
-    """Show the exact ontology edge only if it is a valid mapped assertion."""
+    """Only show the ontology edge if it's a valid mapped assertion."""
     from urllib.parse import quote
     base = "https://w3id.org/matsci/instances/preflight/" + quote(paper_id, safe="")
     snode = f"<{base}/statement/{quote(st['statement_id'], safe='')}>"

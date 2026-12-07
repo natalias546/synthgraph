@@ -1,21 +1,11 @@
-"""Offline, per-call output and cost forecasting for SynthGraph.
+"""Offline cost estimates for the Claude calls.
 
-In four_pass mode, each paper/chunk makes four text calls (1, 2, 3a, 3b).
-In algorithmic mode, Pass 1/2 run locally. The default focused mode calls
-Claude only for explicitly unresolved ambiguity IDs (zero calls if none).
-The legacy broad mode retains Pass 3a and optional 3b for comparison.
-The ontology resolver runs offline. There is still one optional vision call per
-table crop sent to Claude (and per figure with figure_vision). Each call sends its mode-specific system prompt and a task-specific source
-excerpt. The full ontology glossary is used only by four_pass; algorithmic
-mode uses the compact context system prompt. Only the system prefix is cached. Each pass has its own
-output schema, which is part of the cached prefix, so the system prompt is written once per pass in a
-run and read for later papers, and the paper text is written by every pass. The task text (with the
-registry of earlier passes) is never cached.
+In four_pass mode each chunk makes four calls (1, 2, 3a, 3b). In algorithmic mode passes 1 and 2 run
+locally and Claude is only called for unresolved cases (often zero calls). Table and figure vision
+add one call per crop when turned on.
 
-All cost previews use local character-to-token estimates; they NEVER contact a provider,
-including token-counting endpoints. Output estimates are heuristics refined by
-locally archived successful AND truncated attempts (a truncation is a lower bound
-on required output). Estimates and retry scenarios are not guaranteed limits.
+Only the system prompt is cached. Estimates use local token counts and never contact the API.
+They're rough and not guaranteed limits.
 """
 from __future__ import annotations
 
@@ -25,28 +15,23 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
-# USD per million tokens: (input, output, cache read). Writing the 5-minute cache costs 1.25 x input,
-# the 1-hour cache 2 x input. Check https://www.anthropic.com/pricing before large runs.
 PRICES = {
     "claude-opus-5-5": (4.00, 20.00, 0.20),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
-CACHE_WRITE = 1.25      # 5-minute entries (not used by the pipeline now; kept for reference)
-CACHE_WRITE_1H = 2.0    # 1-hour entries (the system prompt; Config.system_cache_ttl)
+CACHE_WRITE = 1.25
+CACHE_WRITE_1H = 2.0
 
-# Output tokens per call (including thinking) assumed until real responses exist: (low, high).
 OUTPUT_GUESS = {"pass1": (3000, 12000), "pass2": (4000, 16000), "pass3": (2000, 8000), "pass3b": (800, 4000),
                 "context3a": (500, 5000), "context3b": (300, 3000), "focus3a": (100, 1500),
                 "table": (1000, 3000), "figure": (500, 1500), "resolve": (600, 2000)}
-# Ontology adjudication (small model, after pass 3): batches of up to 15 unmatched terms with their
-# candidate classes. Calls per paper drop as the shared decision memory fills up.
 RESOLVE_CALLS_PER_PAPER = (1, 5)
 RESOLVE_INPUT_TOKENS = 4500
-TASK_TOKENS = 700          # fixed task instructions + few-shot examples, per pass call
-REGISTRY_SHARE = 0.5       # the registry passed to passes 2-3 is roughly half the earlier passes' output
-IMAGE_TOKENS = 1600        # a table/figure crop after the API's resize (about the maximum)
-CHARS_PER_TOKEN = 2.5      # fallback when token counting isn't available; papers with formulas measured ~2.6
+TASK_TOKENS = 700
+REGISTRY_SHARE = 0.5
+IMAGE_TOKENS = 1600
+CHARS_PER_TOKEN = 2.5
 
 
 class CostLimitExceeded(RuntimeError):
@@ -60,7 +45,7 @@ def _call_type(label: str) -> str | None:
         return "context3a"
     if label.startswith("alg_context3b"):
         return "context3b"
-    for k in ("pass1", "pass2", "pass3b", "pass3"):   # pass3b before pass3 (prefix)
+    for k in ("pass1", "pass2", "pass3b", "pass3"):
         if label.startswith(k):
             return k
     if label.startswith("table"):
@@ -73,7 +58,7 @@ def _call_type(label: str) -> str | None:
 
 
 def observed_outputs(cache_dir: Path, model: str) -> dict:
-    """Output tokens of saved responses for this model, per call type."""
+    """Output tokens from saved responses for this model, per call type."""
     seen: dict[str, list[int]] = {}
     for f in (Path(cache_dir) / "responses").glob("*.json"):
         try:
@@ -88,7 +73,7 @@ def observed_outputs(cache_dir: Path, model: str) -> dict:
 
 
 def output_range(seen: dict, min_samples: int = 3) -> dict:
-    """(low, high, source) per call type: median and 90th percentile once there are enough samples."""
+    """(low, high, source) per call type: median and 90th percentile once there's enough data."""
     out = {}
     for kind, guess in OUTPUT_GUESS.items():
         xs = sorted(seen.get(kind, []))
@@ -101,11 +86,7 @@ def output_range(seen: dict, min_samples: int = 3) -> dict:
 
 
 class TokenCounter:
-    """Local-only approximation. The client argument is ignored intentionally.
-
-    Preflight is guaranteed not to send even a token-counting HTTP request.
-    ``exact`` is always False so reports disclose the approximation.
-    """
+    """Local estimate only; the client argument is ignored on purpose so nothing hits the network."""
     def __init__(self, client=None, model: str | None = None):
         self.client, self.model, self.exact = None, model, False
 
@@ -113,13 +94,8 @@ class TokenCounter:
         return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
-
 def prompt_workload(task: str) -> dict:
-    """Read prompt-local registry features without a network call or full paper parse.
-
-    The Pass 3a task embeds ``scientific_terms.concepts`` and ``mentions``.
-    We count *possibilities*, not verified extracted entities or relationships.
-    """
+    """Count the possible concepts and mentions in a prompt, without a network call."""
     result = {"unique_concepts": 0, "source_mentions": 0, "questions": 0,
               "registry_items": 0}
     start = task.find("{")
@@ -151,12 +127,7 @@ def prompt_workload(task: str) -> dict:
 
 
 def observed_calls(cache_dir: Path, model: str, response_dir: Path | None = None) -> dict[str, list[dict]]:
-    """Deduplicated *local* usage records, including max_tokens partials.
-
-    Historical response JSON and archive JSON may be the same API call. Count
-    that call only once; reject mock rows without real provider token usage.
-    Partial output is right-censored: emitted tokens, not completed output.
-    """
+    """Local usage records with duplicates removed, including cut-off responses."""
     cache_dir = Path(cache_dir)
     response_dir = Path(response_dir or cache_dir.parent / "llm_responses")
     files = list((cache_dir / "responses").glob("*.json"))
@@ -176,8 +147,6 @@ def observed_calls(cache_dir: Path, model: str, response_dir: Path | None = None
             output = usage.get("output_tokens")
             if not kind or not isinstance(output, (int, float)) or output <= 0:
                 continue
-            # Response ID is the unique provider call; old cache files may
-            # have only a content fingerprint and represent one completed call.
             key = record.get("response_id") or record.get("request_sha256") or str(path)
             if key in seen:
                 continue
@@ -198,12 +167,9 @@ def predict_output_tokens(kind: str, source_tokens: int, task_tokens: int, *,
                           observations: dict[str, list[dict]] | None = None,
                           system_tokens: int = 0,
                           max_output_tokens: int = 32000) -> dict:
-    """Forecast JSON output *demand* (which may exceed max_tokens).
+    """Guess how much JSON output a call needs (can be more than max_tokens).
 
-    This is a conservative, transparent approximation, NOT a trained model.
-    It uses task size, source size, source-local concept/mention counts and
-    optionally prior real outputs of the same pass. A partial is treated only
-    as evidence that required output exceeded the recorded limit.
+    A simple heuristic, not a trained model. A cut-off response only tells us it needed more.
     """
     source_tokens = max(0, int(source_tokens))
     task_tokens = max(0, int(task_tokens))
@@ -213,15 +179,13 @@ def predict_output_tokens(kind: str, source_tokens: int, task_tokens: int, *,
     n_questions = max(0, int(features.get("questions") or 0))
     n_registry = max(0, int(features.get("registry_items") or 0))
     if kind == "focus3a":
-        # Bounded one-assessment-per-question JSON, no broad relationship enumeration.
         point = (110 + 0.07 * source_tokens + 0.08 * task_tokens
                  + 120 * n_questions + 18 * n_concepts)
         uncertainty = 1.8
     elif kind == "context3a":
-        # The schema is verbose, with one or more citation objects per output.
         point = (400 + 0.44 * source_tokens + 0.53 * task_tokens
                  + 40 * n_concepts + 22 * n_mentions + 115 * n_questions + 18 * n_registry)
-        uncertainty = 2.35  # verbose cited JSON can exceed the 32k default
+        uncertainty = 2.35
     elif kind == "context3b":
         point = (250 + 0.24 * source_tokens + 0.40 * task_tokens
                  + 20 * n_concepts + 11 * n_mentions + 100 * n_questions)
@@ -237,7 +201,6 @@ def predict_output_tokens(kind: str, source_tokens: int, task_tokens: int, *,
     current_input = max(1, system_tokens + source_tokens + task_tokens)
     for h in history:
         observed_input = max(1, int(h.get("input_tokens") or current_input))
-        # Avoid one tiny or huge precedent dominating another paper entirely.
         scale = min(3.0, max(0.33, current_input / observed_input))
         sample_out = max(0, int(h.get("output_tokens") or 0)) * scale
         if h.get("partial"):
@@ -245,12 +208,9 @@ def predict_output_tokens(kind: str, source_tokens: int, task_tokens: int, *,
         else:
             complete_projections.append(sample_out)
     if complete_projections:
-        # Keep a local-prompt prior even when only 1-2 previous runs exist.
         weight = 0.5 if len(complete_projections) >= 3 else 0.25
         point = (1 - weight) * point + weight * statistics.median(complete_projections)
     if partial_floors:
-        # A truncated response is NOT a completed example: the finished JSON
-        # would need at least this many tokens, typically more.
         point = max(point, statistics.median(partial_floors) * 1.20)
     point = max(128, int(math.ceil(point)))
     low = max(64, int(math.floor(point * 0.55)))
@@ -274,22 +234,13 @@ def predict_output_tokens(kind: str, source_tokens: int, task_tokens: int, *,
 
 def _retry_high_scenario(prediction: dict, source_tokens: int, task_tokens: int,
                          max_output_tokens: int, max_split_attempts: int) -> tuple[int, float, float]:
-    """Extra *hypothetical* split attempts (calls, input tokens, output tokens).
-
-    A capped request can waste its entire output allowance. Subsequent attempts
-    resend the full task and only part of the original source. This intentionally
-    does not claim to reproduce the exact dynamic split tree.
-    """
+    """Extra calls and tokens if requests have to be split and retried. A rough estimate."""
     cap = max(1, int(max_output_tokens))
     if prediction["high"] < cap or max_split_attempts <= 1:
         return 0, 0.0, 0.0
-    # Fail-then-split: initial parent + at least two children, bounded by
-    # the actual per-packet attempt limit. Additional pressure means more splits.
     extra = min(max_split_attempts - 1, max(2, math.ceil(prediction["high"] / cap)))
-    # Split leaves overlap little source text, but every retry repeats the task.
-    # Use a half-packet average, not a false promise of precise request sizes.
     input_tokens = extra * task_tokens + source_tokens * min(extra, 2) / 2
-    output_tokens = extra * cap  # conservative: each retry may hit max_tokens
+    output_tokens = extra * cap
     return extra, input_tokens, output_tokens
 
 
@@ -298,8 +249,7 @@ def estimate(model: str, system_tokens: int, papers: list[dict], outputs: dict,
              observations: dict[str, list[dict]] | None = None,
              max_output_tokens: int = 32000,
              max_split_attempts: int = 8) -> dict:
-    """papers: [{"paper_id", "doc_tokens": [per chunk], "images": n, "saved": bool}]; passes: how many of
-    passes 1-3 the run goes up to. Returns per-paper rows and totals in USD (low/high)."""
+    """Cost per paper and in total (low/high USD) for the passes up to `passes`."""
     if mode not in ("four_pass", "algorithmic"):
         raise ValueError("mode must be four_pass or algorithmic")
     if model not in PRICES:
@@ -320,7 +270,6 @@ def estimate(model: str, system_tokens: int, papers: list[dict], outputs: dict,
                 planned = p.get('algorithmic_inputs_by_chunk') or []
                 plan = planned[chunk_i] if chunk_i < len(planned) else None
                 if plan is None:
-                    # Backward-compatible fallback for old saved estimates.
                     per_chunk = p.get('registry_tokens_by_chunk') or []
                     reg = per_chunk[chunk_i] if chunk_i < len(per_chunk) else p.get('registry_tokens', 0)
                     plan = {'source3a_tokens': doc, 'task3a_tokens': TASK_TOKENS + reg,
@@ -340,12 +289,10 @@ def estimate(model: str, system_tokens: int, papers: list[dict], outputs: dict,
                                  "source_input_tokens": source_tokens, "task_input_tokens": task_tokens,
                                  **pred}
                     call_predictions.append(predicted)
-                    # Each structured output schema has its own cache prefix.
                     first_use = kind not in seen_cache_prefixes
                     seen_cache_prefixes.add(kind)
                     system_price = (CACHE_WRITE_1H * p_in if first_use else p_read)
                     for bound, output in (('low', pred['low']), ('high', pred['high'])):
-                        # A single request can never bill more than max_tokens.
                         billed_output = min(max_output_tokens, output)
                         cost[bound] += (system_tokens * system_price
                                         + (source_tokens + task_tokens) * p_in
@@ -355,22 +302,18 @@ def estimate(model: str, system_tokens: int, papers: list[dict], outputs: dict,
                     predicted['extra_split_calls_high'] = extra
                     predicted['projected_billed_tokens_high'] = min(max_output_tokens, pred['high']) + extra_output
                     risk_calls += extra
-                    # Assume the system prefix is a cache read on child requests.
                     cost['high'] += (extra * system_tokens * p_read
                                     + extra_input * p_in + extra_output * p_out)
                     calls += 1
                 continue
             for bound, i in (("low", 0), ("high", 1)):
                 outs = [outputs[k][i] for k in ("pass1", "pass2", "pass3")][:passes]
-                n_calls = passes + (passes == 3)   # pass 3 is two calls (3a relations, 3b applications)
+                n_calls = passes + (passes == 3)
                 if passes == 3:
                     outs.append(outputs["pass3b"][i])
-                # The output schema is part of the cached prefix, so each pass has its own system-prompt
-                # entry (1-hour TTL): written by the first paper, read by every later one (assumes the same
-                # pass recurs <1 h apart). The paper text is not cached (each pass sends a different schema).
                 sys_cost = n_calls * system_tokens * (CACHE_WRITE_1H * p_in if first else p_read)
                 doc_cost = n_calls * doc * p_in
-                registries = sum(sum(outs[:k]) for k in range(1, passes))   # pass 2 sees pass 1, pass 3 sees 1+2
+                registries = sum(sum(outs[:k]) for k in range(1, passes))
                 task_cost = (n_calls * TASK_TOKENS + REGISTRY_SHARE * registries) * p_in
                 cost[bound] += sys_cost + doc_cost + task_cost + sum(outs) * p_out
             first = False
@@ -393,7 +336,7 @@ def estimate(model: str, system_tokens: int, papers: list[dict], outputs: dict,
 
 
 def resolver_estimate(model: str, n_papers: int, outputs: dict | None = None) -> dict:
-    """Low/high USD for the ontology adjudication calls of n_papers (assumption-based, see constants)."""
+    """Low/high cost of the ontology adjudication calls."""
     if model not in PRICES or n_papers == 0:
         return {"calls": (0, 0), "low_usd": 0.0, "high_usd": 0.0}
     p_in, p_out, _ = (x / 1e6 for x in PRICES[model])
@@ -439,13 +382,7 @@ def summary_text(model: str, system_tokens: int, exact: bool, outputs: dict, res
 
 
 def ontology_gap_llm_upper_bound(model: str, gaps: int, *, batch_size: int = 8) -> dict:
-    """Offline *upper-envelope* for short mapping proposals; not provider counting.
-
-    Includes a conservative 1600 input tokens per gap (source snippets,
-    ontology choices, schema) and 200 output tokens per gap, with additional
-    fixed system overhead. Cached/reused mappings can substantially lower cost.
-    Does not predict retransmission/retries or provider pricing changes.
-    """
+    """Upper-bound estimate for short mapping proposals (about 1600 input and 200 output tokens per gap)."""
     input_rate, output_rate, _cache_read = PRICES.get(model, PRICES['claude-sonnet-5-5'])
     batches = math.ceil(max(0,gaps)/batch_size)
     in_tokens = gaps*1600 + batches*1500

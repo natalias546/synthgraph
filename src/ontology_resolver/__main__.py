@@ -1,8 +1,8 @@
-"""Inspect how the resolver maps a term (no Claude calls).
+"""See how the resolver maps a term.
 
     python -m src.ontology_resolver lookup property "magnetic susceptibility"
 
-Approved aliases live in src/ontology_resolver/scientific_aliases.json (tracked in git).
+Approved aliases are in src/ontology_resolver/scientific_aliases.json.
 """
 from __future__ import annotations
 

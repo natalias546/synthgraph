@@ -1,10 +1,9 @@
-"""Cheap, local text tools from the Murari notebook, used for two jobs:
+"""Cheap local text tools, used for two things:
 
-1. Ontology development: mine frequent technical phrases (RAKE-style) and list the
-   ones that match no class label or synonym -> candidate classes to review.
-2. Retrieval: BM25 search over paragraphs of all processed papers (handy for checking
-   coverage, and later for the chatbot's retrieval step).
-No API calls here.
+1. Ontology work: find common technical phrases that don't match any class label, as candidates to review.
+2. Search: BM25 over the paragraphs of all processed papers (the chatbot uses this).
+
+No API calls.
 """
 from __future__ import annotations
 
@@ -34,7 +33,7 @@ def rake_phrases(text: str) -> list[str]:
 
 
 def ontology_gap_terms(structures: dict, ontology, roles=("methods", "results", "abstract"), top=60):
-    """Frequent phrases (across papers) that match no ontology label or synonym."""
+    """Common phrases across papers that don't match any ontology label or synonym."""
     known = set()
     for c in ontology.classes.values():
         known.add(c.label.casefold())

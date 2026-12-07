@@ -1,9 +1,7 @@
-"""Reconcile *existing* source RDF record semantics with the authoritative fact store.
+"""Line up the source RDF records with the main fact store.
 
-Only OWL vocabulary already declared by the active ontology may be attached.
-The source RDF writer remains a provenance view; this module gives its fitting,
-measurement, parameter and scientific-value records stable unified-store IDs.
-No language-model call, fabricated ontology term, or invented scientific result.
+Only vocabulary already in the ontology can be used. This gives fitting, measurement, parameter and
+value records stable IDs in the store. No model calls and nothing made up.
 """
 from __future__ import annotations
 
@@ -19,7 +17,6 @@ RECORD_POLICY_VERSION = 'generic-existing-owl-typed-records-2.0'
 
 
 def _src_iri(paper_id: str, kind: str, identity: str) -> str:
-    # EXACT same IRI recipe as source_rdf.write_source_rdf.
     return SRC + quote(str(paper_id), safe='') + '/' + kind + '/' + quote(str(identity), safe='')
 
 
@@ -37,7 +34,7 @@ def _number(value):
 
 
 def _numeric_in_source(value, source: str) -> bool:
-    """Numbers must occur literally in the supplied original evidence span."""
+    """Numbers have to appear word-for-word in the original evidence."""
     try:
         target = float(value)
     except (TypeError, ValueError):
@@ -54,11 +51,9 @@ def _eids(st):
 
 
 def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = None) -> dict:
-    """In-place record reconciliation, safe to repeat and independent of origin.
+    """Reconcile records in place. Safe to run again.
 
-    Returns summary.  Validated links are checked against OWL *again* downstream;
-    reconciliation alone never grants canonical status.  The only classes here
-    are real active OWL classes; no pseudo-OWL properties are minted.
+    Links get checked against the ontology again later; this alone doesn't make anything canonical.
     """
     from .ontology_semantic_index import OntologySemanticIndex
     from ..ontology_resolver.resolver import normalize
@@ -87,8 +82,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
             v = {'entity_id':identity, 'kind':kind, 'label':label, 'evidence':ev,
                  'source_record':deepcopy(raw or {}), 'ontology_class_iri':class_iri}
             entities.append(v); by_id[identity] = v; typed += 1
-        # Existing entities may have less specific initial typing.  A verified
-        # record identity is preferable to a class inferred from a surface name.
         v['record_class_iri'] = class_iri
         v['ontology_class_iri'] = class_iri
         v['ontology_alignment'] = {'iri':class_iri, 'label':cls.label,
@@ -113,11 +106,8 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
                 'verification':'declared_existing_owl_property_with_subclass_compatible_endpoints'}
 
     def add_context_links(st, rid, raw, *, main_kind):
-        """Explicit contextual records; no ungrounded inferred conditions."""
+        """Context records with nothing guessed."""
         additional=[]
-        # The source must actually contain a material designation in the same
-        # evidence text, not merely elsewhere in the paper. Source structures
-        # may use a material formula rather than the actual specimen name.
         source=' '.join(e.get('full_sentence','') for e in st.get('evidence',[]))
         raw_materials=[str(raw.get(x) or '').strip() for x in
                        ('sample_name','material_name','material_formula')]
@@ -138,13 +128,7 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
                 edge=link('record_measured_on',rid,mention_id)
                 if edge: additional.append(edge)
         if main_kind=='fit':
-            # Generic: scientific models are source phrases, not a special HLN
-            # branch. Prefer an exact existing model class; otherwise retain a
-            # broad existing OWL model mention class if one is available.
             model_name = str(raw.get('fitted_model_name') or '').strip()
-            # Source may use the acronym of an OWL-known model. The initials
-            # must be fully supported by the original source and the model
-            # phrase must resolve to one active class; no fuzzy expansion.
             acronym_parts=[w for w in re.findall(r'[A-Za-z]+', model_name)
                            if w.lower() not in ('model','method','theory','equation','fitting')]
             acronym=''.join(w[0].upper() for w in acronym_parts)
@@ -173,8 +157,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
             cvalue=str(condition.get('value_text') or condition.get('value') or '').strip()
             cunit=str(condition.get('unit') or '').strip()
             if not cname or not cvalue or not re.search(re.escape(cvalue),source):
-                # Parsed table cell contents or evidence may be reformatted;
-                # do not publish a condition unless the value is source-backed.
                 continue
             cid='CONDITION::'+rid+'::'+str(n)
             con=entity(cid,'condition_record',f'{cname} = {cvalue} {cunit}'.strip(),
@@ -195,11 +177,8 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
         ev_ids = _eids(st)
         if not ev_ids:
             continue
-        # Old and new pipeline paths use the same source-record ID for fitting.
         if kind == 'fit_result':
             original_fit = fitted.get(record_id) or {}
-            # A model may clarify wording, but a different number/symbol for
-            # the same source-table row is NOT independently verified.
             if original_fit:
                 old_number=_number(original_fit.get('value_text'))
                 new_number=_number(raw.get('value_text'))
@@ -219,9 +198,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
             fit_id = str(record_id or st['statement_id'])
             fit = entity(fit_id,'fit_result_record','Fitting result', E+'ModelFittingResultRecord',st,
                          source_kind='fit',source_id=fit_id,raw=raw)
-            # The base fitted-parameter class is universally valid. Refine only
-            # when a UNIQUE exact ontology term is explicitly supported by the
-            # source; never equate a symbol with one specific scientific model.
             pclass = E+'FittedParameterDescription'
             parameter_name = str(raw.get('parameter_name') or '').strip()
             if parameter_name and re.search(re.escape(parameter_name),st.get('source_sentence',''),re.I):
@@ -260,7 +236,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
             linked.append(st['statement_id'])
         elif kind == 'measurement':
             if _number(raw.get('value')) is None:
-                # `value_text` is useful only if it can be parsed numerically.
                 if _number(raw.get('value_text')) is None:
                     st.setdefault('validation',{})['typed_record_reason']='missing_validated_numeric_measurement_value'
                     problems += 1; continue
@@ -275,8 +250,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
             rid=str(record_id or st['statement_id'])
             measured_property = str(raw.get('property_name_in_text') or '')
             record_cls = L+'ScientificMeasurementRecord'
-            # Domain-agnostic refinement: choose a unique existing subclass
-            # whose class label is the measured property + "measurement record".
             if measured_property and re.search(re.escape(measured_property),st.get('source_sentence',''),re.I):
                 squash=lambda value: re.sub(r'[^a-z0-9]', '',normalize(value))
                 candidate_names={squash(measured_property+' measurement record'),
@@ -314,8 +287,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
             st['typed_record']['required_links'].extend(add_context_links(st,rid,raw,main_kind='measurement'))
             linked.append(st['statement_id'])
         elif kind == 'measurement_event':
-            # Conditions-only events may be typed, but must not be mistaken for
-            # a numerical measured result or canonical value assertion.
             rid=str(record_id or st['statement_id'])
             record=entity(rid,'measurement_record',st.get('subject',{}).get('label') or 'Measurement event',
                           L+'ScientificMeasurementRecord',st,source_kind='measurement',source_id=rid,raw=raw)
@@ -324,8 +295,6 @@ def reconcile_typed_records(store: dict, resolver, *, structure: dict | None = N
                 st['typed_record']={'kind':'measurement_event','status':'conditions_only_candidate',
                     'record_id':rid,'required_links':[],'evidence_ids':ev_ids,
                     'source_rdf_iri':record['source_rdf_iri']}
-        # Process output can only be mapped when pass1 supplied a single
-        # explicitly linked, source-backed sample.  Otherwise preserve candidate.
         elif kind == 'process_step':
             samples=list(raw.get('output_sample_ids') or [])
             sample_id=samples[0] if len(samples)==1 else None

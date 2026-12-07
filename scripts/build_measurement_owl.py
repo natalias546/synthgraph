@@ -1,7 +1,6 @@
-"""Reproducible, narrow RDF/XML refactor of SynthGraph v11 enriched ontology.
+"""Small, repeatable cleanup of the measurement classes in the v11 ontology.
 
-Only existing named-class direct rdfs:subClassOf axioms are replaced. Other triples
-and source formatting remain intact. New axioms are added from a small RDFLib graph.
+Only direct subClassOf links between named classes get replaced. Everything else stays as it was.
 """
 from __future__ import annotations
 import argparse, collections, hashlib, json, re
@@ -20,8 +19,6 @@ PMD=Namespace('https://w3id.org/pmd/co/')
 OBO=Namespace('http://purl.obolibrary.org/obo/')
 DCT=Namespace('http://purl.org/dc/terms/')
 
-# None means leave all original parents (including relevant existing generic methods).
-# For each changed existing class, list the final asserted direct parents, not new additions.
 PARENTS={
  str(FCORE.MeasurementTechnique): [str(OBO.IAO_0000033)],
  str(FMAT.ElectronMicroscopy): [str(FMAT.Microscopy)],
@@ -31,15 +28,10 @@ PARENTS={
  str(FMAT.XRayDiffraction): [str(MT.DiffractionTechnique)],
  str(FMAT.DifferentialScanningCalorimetry): [str(MT.ThermalAnalysisTechnique)],
  str(FMAT.SecondaryIonMassSpectrometry): [str(MT.MassSpectrometryTechnique)],
- # Keep this class's existing IAO plan-method parent, which is not redundant
- # with the spectroscopy specialization.
  str(LIT.UVVisibleSpectroscopyMethod): [str(MAT.ExperimentalMethod),str(MT.OpticalSpectroscopyTechnique)],
- # Rietveld is a data analysis method, not an XRD instrument acquisition process.
  str(EV.RietveldRefinementMethod): [str(MAT.ExperimentalMethod),str(MT.MeasurementDataAnalysisTechnique)],
 }
 
-# Existing target category classes have disjoint BFO branches (structures vs qualities).
-# A broad named target superclass accommodates both, without equating the categories.
 TARGET_SUPERCLASSES={
  str(FMAT.MaterialProperty): str(MT.CharacterizationTarget),
  str(MAT.PhysicalMaterialStructure): str(MT.CharacterizationTarget),
@@ -183,7 +175,6 @@ def main():
   else:
    new=list(dict.fromkeys(old+[TARGET_SUPERCLASSES[iri]]))
   if old == new:return m.group(0)
-  # Remove only direct class->named class statements; preserve blank-node constraints and annotations.
   body=RE_PARENT.sub('',body)
   line=''.join(f'    <rdfs:subClassOf rdf:resource="{p}"/>\n' for p in new)
   i=body.find('    <rdfs:label')
@@ -196,8 +187,6 @@ def main():
  expected=set(PARENTS)|set(TARGET_SUPERCLASSES)
  missing=expected-seen
  if missing:raise RuntimeError('Required target class not found: '+repr(missing))
- # New triples from RDFLib; append each serialized RDF/XML child with all its
- # namespace bindings local to the child so original root namespace map is unchanged.
  g=make_additions()
  args.ttl.write_text(g.serialize(format='turtle'),encoding='utf-8')
  xml=g.serialize(format='xml')

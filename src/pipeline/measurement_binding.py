@@ -1,4 +1,4 @@
-"""Offline discovery of missing transport observations and evidence-scoped Claude requests."""
+"""Find missing transport measurements offline and build focused Claude requests for them."""
 import re
 from pydantic import BaseModel, ConfigDict
 from typing import Literal

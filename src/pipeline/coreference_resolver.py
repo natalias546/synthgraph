@@ -1,4 +1,4 @@
-"""Rank compatible antecedents; ties and weak generic references abstain."""
+"""Rank possible antecedents; give up on ties and vague references."""
 import re
 
 def resolve(mention, candidates, *, focus_id=None):

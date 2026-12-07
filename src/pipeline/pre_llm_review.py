@@ -1,11 +1,9 @@
-"""Pre-LLM ontology candidates and explicitly reviewed scientific evidence.
+"""Ontology candidates and source review before any Claude call.
 
-No API calls. The authoritative PDF text and structure.json are immutable.
-Reviewer decisions live in pre_llm_review.json, outside the stage cache. A
-review is bound to the source sentences *and* ontology candidate fingerprint.
+No API calls here. The PDF text and structure.json are never changed. Reviewer decisions are saved
+in pre_llm_review.json and are tied to the exact sentences and candidates they were made on.
 
-The proposed class is a hint to an LLM, never a new OWL axiom. Unsupported
-fuzzy/broader matches require a user's explicit choice and are not equivalent.
+A suggested class is only a hint for the model, never a new OWL axiom.
 """
 from __future__ import annotations
 
@@ -23,8 +21,6 @@ EVIDENCE_DECISIONS = {"pending", "extract", "context_only", "exclude"}
 CANDIDATE_DECISIONS = {"pending", "approve", "reject", "edit"}
 VISUAL_DECISIONS = {"pending", "approve", "reject"}
 
-# A few scientifically meaningful terms known to be missing from the current
-# ontology can still be shown for manual review; they are NEVER assigned IRIs.
 _SCIENTIFIC_PHRASES = re.compile(
     r"\b(?:residual\s+resistivity\s+ratio|magneto[ -]?resistance|"
     r"weak\s+anti[ -]?locali[sz]ation|anomalous\s+hall\s+(?:effect|resistivity)|"
@@ -41,11 +37,11 @@ _PRIORITY = ("property", "technique", "phenomenon", "mechanism", "structure", "p
 
 
 class ReviewRequired(RuntimeError):
-    """A paid operation was attempted before approved, current source evidence."""
+    """Raised when a paid step is tried before the source has been approved."""
 
 
 def evidence_fingerprint(structure: dict) -> str:
-    """Change if the source sentence, offsets, paragraph text, or layout ownership changes."""
+    """Changes whenever the sentence, offsets, paragraph text or layout change."""
     return sha256_json({
         "paragraphs": [(p["id"], p.get("section_id"), p.get("text", ""))
                        for p in structure.get("paragraphs", [])],
@@ -55,10 +51,9 @@ def evidence_fingerprint(structure: dict) -> str:
 
 
 def _mentions(sentence: str, evidence: dict, resolver) -> list[tuple[int, int, str, str]]:
-    """Find explicit surface spans, using the OWL label index and conservative patterns.
+    """Find exact matches of ontology labels, synonyms and approved aliases in the text.
 
-    No NLP inference: for a source token sequence we only ask whether it is a
-    known ontology label/synonym/approved alias; no arbitrary phrase is claimed.
+    No guessing: we only check whether a run of words is a known label.
     """
     words = list(_TOKENS.finditer(sentence))
     hits: dict[tuple[int, int], tuple[int, int, str, str]] = {}
@@ -67,8 +62,6 @@ def _mentions(sentence: str, evidence: dict, resolver) -> list[tuple[int, int, s
             a, b = words[k].start(), words[k + n - 1].end()
             raw = sentence[a:b]
             key = normalize(raw)
-            # Document references, discourse operators and generic sample pronouns
-            # must not become physical ontology classes from matching words alone.
             if classify_surface(raw, sentence)['route'] != 'scientific_entity':
                 continue
             if len(key) < 3 or key in _GENERIC or any(ch.isdigit() for ch in key) and n > 1:
@@ -84,7 +77,6 @@ def _mentions(sentence: str, evidence: dict, resolver) -> list[tuple[int, int, s
             hits[(match.start(), match.end())] = (match.start(), match.end(), match.group(), "symbol")
     for match in _SCIENTIFIC_PHRASES.finditer(sentence):
         hits[match.start(), match.end()] = (match.start(), match.end(), match.group(), "scientific_phrase")
-    # Suppress overlapping generic substrings in favor of longest explicit phrases.
     ranked = sorted(hits.values(), key=lambda v: (-(v[1] - v[0]), v[0], v[2]))
     kept: list[tuple[int, int, str, str]] = []
     for item in ranked:
@@ -94,7 +86,7 @@ def _mentions(sentence: str, evidence: dict, resolver) -> list[tuple[int, int, s
 
 
 def make_candidates(structure: dict, resolver) -> dict:
-    """Add candidate records after deterministic scientific evidence segmentation."""
+    """Add candidate records after the sentences have been split up."""
     choices = []
     for ev in structure.get("semantic_evidence", []):
         sentence = ev.get("sentence", "")
@@ -108,7 +100,6 @@ def make_candidates(structure: dict, resolver) -> dict:
             if options:
                 best_group, resolution = options[0]
             else:
-                # Fall back to a domain-specific group, without claiming equivalence.
                 low = normalize(term)
                 if re.search(r"resist|hall|conductiv|mobilit|rrr|\bmr\b", low):
                     best_group = "property"
@@ -147,7 +138,7 @@ def make_candidates(structure: dict, resolver) -> dict:
 
 
 def new_review(structure: dict, candidate_stage: dict) -> dict:
-    """Initialize optional human-review overrides; no evidence is approved here."""
+    """Start an empty review file. Nothing is approved here."""
     return {"review_version": REVIEW_VERSION,
             "source_fingerprint": evidence_fingerprint(structure),
             "candidate_fingerprint": candidate_stage["candidate_fingerprint"],
@@ -208,8 +199,6 @@ def set_candidate_decision(review: dict, candidate_stage: dict, resolver, candid
     if decision in {"approve", "edit"} and not (iri or (term_override or source["term"]).strip()):
         raise ValueError("Supply a proposed term or an existing class IRI")
     if decision == "approve" and not iri:
-        # Approval of a lexical suggestion without a canonical IRI is not approval
-        # of an OWL mapping. Keep a reviewed unresolved term as an edit instead.
         raise ValueError("Approve requires a verified OWL IRI; use edit for unresolved terms")
     review["candidates"][candidate_id] = {
         "decision": decision, "selected_group": group if decision in ("approve", "edit") else None,
@@ -221,7 +210,7 @@ def set_candidate_decision(review: dict, candidate_stage: dict, resolver, candid
 
 def add_manual_candidate(review: dict, structure: dict, resolver, evidence_id: str,
                          term: str, group: str) -> str:
-    """Create a reviewer-supplied term, not a new OWL class or extracted fact."""
+    """Add a term the reviewer typed in. It's not a new OWL class or an extracted fact."""
     if evidence_id not in review["evidence"]:
         raise KeyError(f"Unknown evidence ID {evidence_id}")
     if group not in resolver.entries:
@@ -229,8 +218,6 @@ def add_manual_candidate(review: dict, structure: dict, resolver, evidence_id: s
     term = term.strip()
     if not term:
         raise ValueError("A manual candidate needs a nonempty term")
-    # Manual term is a reviewer hypothesis, not necessarily a literal text span.
-    # Its provenance must remain explicit rather than pretending it was parsed.
     cid = "OC_MAN_" + hashlib.sha256(f"{evidence_id}|{group}|{normalize(term)}".encode()).hexdigest()[:18]
     review.setdefault("manual_candidates", {})[cid] = {
         "id": cid, "evidence_id": evidence_id,
@@ -249,7 +236,7 @@ def set_visual_decision(review: dict, asset_id: str, decision: str) -> None:
 
 
 def reviewed_selection(structure: dict, candidate_stage: dict, review: dict, resolver) -> dict:
-    """Return only approved source sentences and reviewed candidate hints."""
+    """Return only the approved sentences and the reviewed candidate hints."""
     assert_current(review, structure, candidate_stage)
     lookup = {e["id"]: e for e in structure.get("semantic_evidence", [])}
     selected = {s: [lookup[k] for k, v in review.get("evidence", {}).items()
@@ -281,11 +268,9 @@ def reviewed_selection(structure: dict, candidate_stage: dict, review: dict, res
 
 
 def approved_documents(structure: dict, selection: dict, max_chars: int = 120_000) -> list[dict]:
-    """Build smaller prompt packets, preserving original source quotes and paragraph IDs.
+    """Split the text into smaller packets for the model, keeping the original quotes and paragraph IDs.
 
-    An explicitly reviewed context-only sentence can accompany a primary excerpt;
-    it must not produce an independent assertion. The full original paragraph
-    remains available to the downstream evidence validator.
+    A context-only sentence can go along with a main one but shouldn't produce its own claim.
     """
     sections = {s["id"]: s for s in structure.get("sections", [])}
     paras = {p["id"]: p for p in structure.get("paragraphs", [])}
@@ -338,11 +323,7 @@ def review_summary(review: dict, candidates: dict) -> dict:
 
 
 def review_summary_table(review: dict, candidate_stage: dict):
-    """Human-readable pandas review dashboard; never changes selection.
-
-    review_summary() remains the machine-readable dict; review_widget() is
-    the interactive Jupyter editor. The table is a convenient status display.
-    """
+    """Review status as a pandas table. Doesn't change anything."""
     import pandas as pd
     state = review_summary(review, candidate_stage)
     rows=[]
@@ -360,10 +341,9 @@ def review_summary_table(review: dict, candidate_stage: dict):
 
 
 def review_widget(structure: dict, candidate_stage: dict, review_path: Path, resolver, _shared_review: dict | None = None):
-    """Editable Jupyter evidence/candidate reviewer; requires optional ipywidgets.
+    """Interactive review widget for Jupyter (needs ipywidgets).
 
-    Every Save writes pre_llm_review.json. Original source text remains untouched.
-    Candidate editor accepts an existing active OWL IRI, or an unmapped proposed term.
+    Every save writes pre_llm_review.json. The source text is never changed.
     """
     try:
         import ipywidgets as w
@@ -434,7 +414,6 @@ def review_widget(structure: dict, candidate_stage: dict, review_path: Path, res
         stored = review["evidence"].get(e["id"], {})
         evidence_action.value = stored.get("decision", "pending")
         evidence_note.value = stored.get("note", "")
-        # Escape any source text before embedding in the notebook HTML widget.
         import html
         pre, post = e.get("preceding_sentence"), e.get("following_sentence")
         context.value = (f"<div><b>{html.escape(str(e.get('section_role')))} | "
@@ -502,8 +481,6 @@ def review_widget(structure: dict, candidate_stage: dict, review_path: Path, res
     save_candidate.on_click(on_save_candidate)
     add_button.on_click(on_add)
 
-    # Vision approval has a distinct gate. Source paragraph IDs are the stable
-    # visual asset keys used by the Docling and pdfplumber extraction backends.
     assets = [("table", x) for x in structure.get("tables", [])] + [
         ("figure", x) for x in structure.get("figures", [])]
     visual_children = []
@@ -534,14 +511,10 @@ def review_widget(structure: dict, candidate_stage: dict, review_path: Path, res
 
 
 def apply_reviewed_mappings(aligned: dict, selection: dict, resolver) -> dict:
-    """Use explicit reviewer OWL choices when the extracted term and source quote agree.
+    """Apply the reviewer's OWL choices when the term and the quote agree.
 
-    This updates the corresponding Pydantic record and resolver audit, not the
-    ontology. It never asserts OWL equivalence: status is human_reviewed_mapping.
-    Other scientific validation (numbers, causality, evidence) still applies.
+    This updates the record, not the ontology. Other checks (numbers, evidence) still run.
     """
-    # Only active IRIs, reviewer-approved before the model, and source-grounded
-    # terms from approved PRIMARY sentences can override a model's class guess.
     evidence = {e["id"]: e for e in selection["extract"]}
     reviewed = []
     for evid, hints in selection["hints"].items():
@@ -594,7 +567,7 @@ def apply_reviewed_mappings(aligned: dict, selection: dict, resolver) -> dict:
                    for q in obj.get("evidence", [])):
                 eligible.append((ev, hint))
         if len({h["iri"] for _, h in eligible}) != 1:
-            continue  # conflicts/ambiguity still require review
+            continue
         ev, hint = eligible[0]
         label_field, iri_field = fields[report["role"]]
         obj[label_field] = hint["label"]
@@ -608,10 +581,6 @@ def apply_reviewed_mappings(aligned: dict, selection: dict, resolver) -> dict:
         Counter(r["status"] for r in aligned.get("ontology_resolution", [])).items()))
     return aligned
 
-# ---------------------------------------------------------------------------
-# v0.6: paper-local concepts and hierarchical review. Keep the existing v0.5
-# sentence editor and all public functions backward compatible.
-# ---------------------------------------------------------------------------
 from .scientific_context import local_acronyms, safe_context
 from collections import defaultdict as _defaultdict
 import copy as _copy
@@ -643,16 +612,13 @@ def make_candidates(structure: dict, resolver) -> dict:
         term=c['term'].strip()
         local=defined.get(term.lower())
         expanded=local['expansion'] if local else term
-        # Normalize local acronym + its expansion to one canonical scientific concept.
         canon=normalize(expanded).replace('anti localization','antilocalization')
         group=c['group']
-        # Select category using scientific expansion rather than bare acronym.
         if local:
             if re.search(r'(magnetoresistan|resistivity ratio|magnetoconductiv)',canon):group='property'
             elif 'anti' in canon and 'localiz' in canon:group='phenomenon'
             elif 'surface state' in canon:group='structure' if 'structure' in resolver.entries else c['group']
             elif 'hikari' in canon or 'hln' in canon or 'larkin' in canon:group='theory_model' if 'theory_model' in resolver.entries else c['group']
-        # Resolve canonical term against the ontology, not the acronym's spelling.
         if local and group in resolver.entries:
             r=resolver.resolve(expanded,group,context=ev.get('sentence',''))
             c['group']=group
@@ -740,7 +706,7 @@ def set_concept_decision(review:dict, candidate_stage:dict, resolver, concept_id
 
 def set_assertion_decision(review:dict, assertion_id:str, decision:str,
                            *, claim_origin_override:str|None=None, note:str='')->None:
-    """Review one claim's paper-of-origin without changing the source quote."""
+    """Review where a claim comes from without touching the quote."""
     if assertion_id not in review.get('assertions',{}):raise KeyError(assertion_id)
     if decision not in {'pending','approve','reject','edit'}:raise ValueError(decision)
     if claim_origin_override not in {None,'current_study','cited_study',
@@ -761,13 +727,11 @@ def set_relation_decision(review:dict,relation_id:str,decision:str,note:str='')-
 
 
 def reviewed_selection(structure:dict,candidate_stage:dict,review:dict,resolver)->dict:
-    """Apply optional review decisions, without reviving stale source approvals.
+    """Apply review decisions without bringing back old approvals that no longer match.
 
-    If a previous saved review becomes stale, only its *source restrictions*
-    (exclude/context_only) may protect unchanged evidence while the user reviews
-    the migration. Unverifiable old restrictions block paid-stage selection:
-    silently discarding an earlier exclusion could send unwanted text to an LLM.
-    Old positive approvals, vision permissions and ontology hints remain inert.
+    If an old review is out of date, only its exclusions are kept, and only for text that hasn't
+    changed. Exclusions we can't verify block paid steps, so we don't send text someone had excluded.
+    Old approvals, vision permissions and hints don't carry over.
     """
     assert_current(review,structure,candidate_stage)
     working=_copy.deepcopy(review)
@@ -786,15 +750,11 @@ def reviewed_selection(structure:dict,candidate_stage:dict,review:dict,resolver)
                         'building paid extraction packets.')
                 if new_id not in working.get(kind, {}):
                     raise ReviewRequired('A prior source restriction lost its matching source ID.')
-                # Restrictive choices are not written back to the review manifest.
-                # They only constrain this run; approval remains optional.
                 working[kind][new_id] = {
                     'decision': choice,
                     'note': 'temporary safety restriction from unchanged old source',
                     'review_status': 'not reviewed',
                 }
-        # Explicit restrictions that disappeared entirely must not be ignored:
-        # we cannot establish what new source passage, if any, replaced them.
         removed_restrictions=refresh.get('removed_restrictions')
         for kind in ('blocks','evidence'):
             lost=(removed_restrictions or refresh.get('removed', {})).get(kind, [])
@@ -818,9 +778,6 @@ def reviewed_selection(structure:dict,candidate_stage:dict,review:dict,resolver)
                                        'selected_iri':root.get('selected_iri'),
                                        'term_override':root.get('term_override'),
                                        'note':'inherited from concept '+c.get('concept_id','')}
-    # v0.8: evidence inclusion is independent of human review status. By default
-    # include body/caption evidence; do not include bibliography, headers or furniture.
-    # Explicit sentence choices override blocks; explicit exclusions always win.
     for ev in structure.get('semantic_evidence', []):
         eid=ev['id']
         if working.get('evidence', {}).get(eid, {}).get('decision', 'pending') == 'pending':
@@ -829,7 +786,6 @@ def reviewed_selection(structure:dict,candidate_stage:dict,review:dict,resolver)
                 'note': 'automatic source policy; not human-reviewed',
                 'review_status': 'not reviewed'}
     result=_reviewed_selection_v05(structure,candidate_stage,working,resolver)
-    # Fingerprint actual review and inherited decisions to force fresh LLM input.
     result['review_fingerprint']=sha256_json({'policy':'automatic_evidence_v08', 'saved':review,
                                             'effective':working['evidence'],
                                             'effective_candidates':working['candidates']})
@@ -892,15 +848,13 @@ def review_summary(review:dict,candidates:dict)->dict:
 
 
 def review_widget(structure:dict,candidate_stage:dict,review_path:Path,resolver):
-    """Hierarchy-first Jupyter panel, legacy per-sentence editor kept for exceptions."""
+    """Jupyter review panel, grouped by concept, with the per-sentence editor for exceptions."""
     try:
         import ipywidgets as w
     except ImportError as exc:
         raise ImportError('Install ipywidgets for hierarchical notebook review') from exc
     review=read_or_create_review(review_path,structure,candidate_stage)
     if review.get('refresh', {}).get('status') == 'awaiting_confirmation':
-        # Do not build editable controls from a stale in-memory review: saving
-        # them after confirmation could overwrite the newly confirmed file.
         from html import escape
         counts=review['refresh'].get('counts',{})
         verified=sum(v.get('verified',0) for v in counts.values())
@@ -1000,11 +954,8 @@ def review_widget(structure:dict,candidate_stage:dict,review_path:Path,resolver)
                          block_select,block_preview,block_action,bs,
                          w.HTML('<b>One concept choice applies to its repeated mentions unless overridden.</b>'),
                          concept_select,concept_action,term_box,group_box,iri_box,cs,feedback])
-    # v0.5 per-sentence editor still handles exceptional source-specific overrides and vision approvals.
     legacy=_review_widget_v05(structure,candidate_stage,review_path,resolver,_shared_review=review)
     assertions=candidate_stage.get('source_assertions',[])
-    # Evidence blocks remain the primary review unit. A third tab handles
-    # attribution for exceptional mixed/current/cited assertions.
     if assertions:
         ar_select=w.Dropdown(options=[(f"{a['source_section_role']} | {a['claim_origin']} | {a['clause'][:80]}",a['id'])
                     for a in assertions],description='Claim',layout=w.Layout(width='95%'))
@@ -1057,8 +1008,6 @@ def approved_documents(structure:dict, selection:dict, max_chars:int=120_000)->l
     for a in selection.get('acronyms',[]):
         acronym_lines.append(f"{a['acronym']} = {a['expansion']} [document-defined, source: {','.join(a['definition_evidence_ids'])}; verify source]")
     if selection.get('source_assertions'):
-        # Compact claim-origin hints. Source text already lives in evidence
-        # packets: do not repeat full quotes (token waste or truncated input).
         for d in docs:
             allowed=set(d.get('paragraph_ids',[]))
             local=[]
@@ -1080,25 +1029,18 @@ def approved_documents(structure:dict, selection:dict, max_chars:int=120_000)->l
                  '\n'.join(acronym_lines)+'\n\n'
         for d in docs:
             d['text']=glossary+d['text'];d['chars']=len(d['text'])
-    # Glossaries and origin annotations were prepended *after* initial packet
-    # construction. Enforce the final actual character cap including them.
     from .chunking import split_document_to_limit
     return [part for d in docs for part in split_document_to_limit(d, max_chars)]
 
-# ---------------------------------------------------------------------------
-# v0.6 safe review migration: stale stage fingerprints need not discard reviewer
-# work, but an ID alone does not establish that a scientific sentence is equal.
-# ---------------------------------------------------------------------------
 import os as _os
 import shutil as _shutil
 from datetime import datetime as _datetime, timezone as _timezone
 
 
 def _refresh_snapshot(structure: dict, candidate_stage: dict) -> dict:
-    """Small, source-grounded fingerprints saved with NEW reviews for future diffs.
+    """Small fingerprints of the source saved with each review, so later changes can be compared.
 
-    Legacy v0.5/v0.6 reviews lack this snapshot. In that case reusing an ID
-    after a source change is only an *unverified suggestion*, never approval.
+    Older reviews don't have these, so a reused ID is only treated as a suggestion.
     """
     paragraphs = {p['id']: p for p in structure.get('paragraphs', [])}
     evidence = {}
@@ -1113,8 +1055,6 @@ def _refresh_snapshot(structure: dict, candidate_stage: dict) -> dict:
             'page': e.get('page'),
             'sentence': e.get('sentence', ''),
         }
-    # Do not use sentence *ID* in the signature: segmentation revisions can
-    # renumber sentences without changing the exact original source statement.
     def evsig(eid):
         return sha256_json(evidence[eid]) if eid in evidence else None
     blocks = {b['id']: {
@@ -1144,7 +1084,7 @@ def _refresh_snapshot(structure: dict, candidate_stage: dict) -> dict:
 
 
 def _refresh_proposals(previous: dict, fresh: dict, resolver=None) -> dict:
-    """Produce reviewer-visible proposals. No decision is copied here."""
+    """Build proposals for the reviewer. Nothing is copied over here."""
     old_snapshot = previous.get('source_snapshot', {})
     new_snapshot = fresh['source_snapshot']
     old_source_same = previous.get('source_fingerprint') == fresh.get('source_fingerprint')
@@ -1159,8 +1099,6 @@ def _refresh_proposals(previous: dict, fresh: dict, resolver=None) -> dict:
         new_choices = fresh.get(kind, {})
         old_records = old_snapshot.get(kind, {})
         new_records = new_snapshot.get(kind, {})
-        # Signature matches are safe only if unique. Duplicate identical
-        # statements require an explicit reviewer rather than arbitrary joins.
         index = {}
         for new_id, record in new_records.items():
             index.setdefault(sha256_json(record), []).append(new_id)
@@ -1198,22 +1136,15 @@ def _refresh_proposals(previous: dict, fresh: dict, resolver=None) -> dict:
                 removed[kind].append(old_id)
                 continue
             used.add(new_id)
-            # A stable IRI is not proof that its OWL definition/aliases are
-            # unchanged. Only compare mappings when the ontology resolver's
-            # fingerprint is known stable (or the whole candidate stage agrees).
             if kind in ('candidates', 'concepts') and not ontology_unchanged:
                 verified = False
                 reason = 'ontology candidate vocabulary changed or its previous version is unverified'
-            # An OWL IRI cannot be transferred if it is no longer an active
-            # class in the reviewer-selected group.
             iri = val.get('selected_iri')
             group = val.get('selected_group') or new_records.get(new_id, {}).get('group')
             if iri:
                 if resolver is None or (group, iri) not in resolver.by_iri:
                     verified = False
                     reason = 'selected ontology class is not verified active in the current profile'
-            # Image content isn't hashed in the review snapshot; even if its
-            # metadata is equal, paid vision needs an explicit new opt-in.
             if kind == 'visuals':
                 verified = False
                 reason = 'visual pixels cannot be verified by source metadata alone'
@@ -1225,8 +1156,6 @@ def _refresh_proposals(previous: dict, fresh: dict, resolver=None) -> dict:
                                        'reason': reason,
                                        'previous_source': prior_record,
                                        'current_source': new_records.get(new_id)}
-    # Human-added candidates are hypotheses; retain them in the diff, but
-    # never silently turn them into source-extracted facts or approved IRIs.
     proposals['manual_candidates'] = {}
     removed['manual_candidates'] = []
     for cid, source in previous.get('manual_candidates', {}).items():
@@ -1235,9 +1164,6 @@ def _refresh_proposals(previous: dict, fresh: dict, resolver=None) -> dict:
         if not same and old_snapshot.get('evidence', {}).get(eid) is not None:
             old_ev = old_snapshot['evidence'][eid]
             same = eid in new_snapshot['evidence'] and new_snapshot['evidence'][eid] == old_ev
-        # A previous human-added OWL mapping still needs stable vocabulary.
-        # Candidate stage fingerprints often change with segmentation, so
-        # compare the independently stored resolver fingerprint when present.
         same = same and ontology_unchanged
         if eid in fresh['evidence']:
             proposals['manual_candidates'][cid] = {
@@ -1252,16 +1178,12 @@ def _refresh_proposals(previous: dict, fresh: dict, resolver=None) -> dict:
 
 def refresh_review(path: Path, structure: dict, candidate_stage: dict,
                    resolver=None, *, dry_run: bool = False) -> dict:
-    """Safely rebase a stale human review onto NEW parser and ontology outputs.
+    """Move an out-of-date review onto new parser and ontology output.
 
-    The old review is copied to a timestamped backup. The new manifest starts
-    entirely pending; prior decisions are reviewable proposals, NEVER active.
-    Only explicitly confirmed, source-verifiable proposals may be transferred.
-    A legacy review with changed source fingerprints has no provenance snapshot,
-    so matching its IDs does not constitute evidence that the text is unchanged.
+    The old review is backed up first. The new one starts with everything pending; old decisions
+    show up as proposals and only carry over if they're confirmed and the text still matches.
 
-    Returns {'review': ..., 'summary': ..., 'backup_path': ..., 'status': ...}.
-    This function never calls a model or modifies the ontology.
+    Returns {'review', 'summary', 'backup_path', 'status'}. No model calls, no ontology changes.
     """
     path = Path(path)
     if not path.exists():
@@ -1274,9 +1196,6 @@ def refresh_review(path: Path, structure: dict, candidate_stage: dict,
     try:
         assert_current(previous, structure, candidate_stage)
     except ReviewRequired:
-        # A *second* source change while an older review remains unconfirmed
-        # must not erase the first review's explicit source restrictions.
-        # Repeated calls against the SAME refreshed candidate stage are fine.
         old_refresh = previous.get('refresh', {})
         if old_refresh.get('status') == 'awaiting_confirmation':
             prior_source_restrictions = any(
@@ -1324,7 +1243,6 @@ def refresh_review(path: Path, structure: dict, candidate_stage: dict,
     path.parent.mkdir(parents=True, exist_ok=True)
     if backup.exists():
         raise FileExistsError(f'Review backup already exists; not overwriting: {backup}')
-    # Never silently destroy a review if a backup cannot be created.
     _shutil.copy2(path, backup)
     if not backup.exists() or backup.read_bytes() != path.read_bytes():
         raise OSError('Cannot verify the saved human-review backup; original review was not changed')
@@ -1342,12 +1260,9 @@ def refresh_review(path: Path, structure: dict, candidate_stage: dict,
 
 def confirm_refresh(path: Path, structure: dict, candidate_stage: dict, resolver,
                     *, accept_verified: bool = True) -> dict:
-    """Explicitly activate proven-equal proposals, then close the migration gate.
+    """Confirm the proposals that are proven unchanged and finish the migration.
 
-    Unverified legacy-ID matches and visual approvals stay pending. A reviewer
-    can inspect/edit those using the existing hierarchy and sentence editors.
-    Calling with accept_verified=False confirms the refreshed manifest but
-    intentionally carries over NONE of the old decisions.
+    Unverified matches and vision approvals stay pending. With accept_verified=False nothing old carries over.
     """
     path = Path(path)
     review = read_json(path)
@@ -1382,7 +1297,7 @@ def confirm_refresh(path: Path, structure: dict, candidate_stage: dict, resolver
                                                term_override=val.get('term_override'),
                                                note=val.get('note', ''))
                 except (KeyError, ValueError):
-                    continue  # changed/invalid mappings stay pending, not dropped into OWL
+                    continue
                 applied[kind] += 1
         for cid, proposal in info.get('proposals', {}).get('manual_candidates', {}).items():
             if not proposal.get('verified'):
@@ -1410,19 +1325,12 @@ def confirm_refresh(path: Path, structure: dict, candidate_stage: dict, resolver
             'summary': review_summary(review, candidate_stage)}
 
 
-# ---------------------------------------------------------------------------
-# v0.8 review is OPTIONAL for source inclusion. "review_status" is always a
-# binary human inspection flag; inclusion/mapping decisions are independent.
-# ---------------------------------------------------------------------------
-
-# Source categories that are not primary scientific assertions. A figure caption
-# is text (and may be transmitted), but crop pixels always require opt-in vision.
 _NONPRIMARY_ROLES = {'references', 'bibliography', 'furniture'}
 _NONPRIMARY_KINDS = {'reference', 'code'}
 
 
 def default_evidence_decision(e: dict) -> str:
-    """Conservative source policy; never use a review flag to decide inclusion."""
+    """Decide what text to include. Review status isn't used for this."""
     if (e.get('section_role') in _NONPRIMARY_ROLES or
             e.get('source_kind') in _NONPRIMARY_KINDS or
             'bibliographic_entry' in e.get('scientific_roles', [])):
@@ -1430,17 +1338,14 @@ def default_evidence_decision(e: dict) -> str:
     if not e.get('sentence', '').strip():
         return 'exclude'
     if e.get('source_kind') == 'figure' and 'unverified_image_only' in e.get('scientific_roles', []):
-        # The generated '[Figure ...]' placeholder is not scientific evidence.
-        # Preserve original Docling pictures for manual inspection/vision opt-in.
         return 'exclude'
-    # Front matter often contains author names, affiliations and paper metadata.
     if e.get('section_role') == 'front_matter' and not e.get('scientific_roles'):
         return 'exclude'
     return 'extract'
 
 
 def review_state(item: dict) -> str:
-    """Binary status, including legacy review manifests."""
+    """Reviewed yes/no, including older review files."""
     raw = item.get('review_status')
     if raw in ('reviewed', 'not reviewed'):
         return raw
@@ -1450,7 +1355,7 @@ def review_state(item: dict) -> str:
 
 
 def set_review_status(review: dict, kind: str, item_id: str, reviewed: bool = True) -> None:
-    """Mark inspection without implying extraction approval or OWL equivalence."""
+    """Mark something as looked at. That doesn't approve it."""
     if kind not in ('evidence','blocks','concepts','candidates','assertions','relation_candidates'):
         raise ValueError(f'Unsupported review category: {kind}')
     item = review.get(kind, {}).get(item_id)
@@ -1460,7 +1365,7 @@ def set_review_status(review: dict, kind: str, item_id: str, reviewed: bool = Tr
 
 
 def review_issues(structure: dict, candidate_stage: dict) -> dict:
-    """Source-backed issue candidates: not a verdict on scientific correctness."""
+    """Possible issues to look at, based on the source. Not a judgment on the science."""
     by_evidence = _defaultdict(list)
     for c in candidate_stage.get('candidates', []):
         iri_options = {(v.get('group'), v.get('iri')) for v in c.get('suggestions', []) if v.get('iri')}
@@ -1483,8 +1388,6 @@ def review_issues(structure: dict, candidate_stage: dict) -> dict:
     for mention in candidate_stage.get('specimen_mentions', []):
         if mention.get('link_status') == 'unresolved':
             by_evidence[mention['evidence_id']].append('unlinked specimen mention')
-    # Blocks with no scientific candidates but explicit experimental/result cues
-    # should be inspectable too; don't flag every generic paragraph.
     with_candidate = {c['evidence_id'] for c in candidate_stage.get('candidates', [])}
     for ev in structure.get('semantic_evidence', []):
         if ev.get('visual_role') == 'classifier_caption_conflict':
@@ -1505,7 +1408,7 @@ def review_issues(structure: dict, candidate_stage: dict) -> dict:
 
 
 def preflight_tables(structure: dict, candidate_stage: dict, review: dict | None = None) -> dict:
-    """Actual pandas tables for the notebook, no LLM calls and no approval gate."""
+    """Pandas tables for the notebook. No model calls."""
     import pandas as pd
     issues = review_issues(structure, candidate_stage)
     evidence = {e['id']:e for e in structure.get('semantic_evidence', [])}
@@ -1552,7 +1455,7 @@ def preflight_tables(structure: dict, candidate_stage: dict, review: dict | None
 
 
 def transmission_tables(structure: dict, selection: dict, max_chars: int = 120_000) -> dict:
-    """Exact text packets used by the LLM, plus a row-per-primary-sentence view."""
+    """The exact text packets sent to the model, plus one row per main sentence."""
     import pandas as pd
     packets=approved_documents(structure, selection, max_chars)
     sent_rows=[]
@@ -1564,7 +1467,7 @@ def transmission_tables(structure: dict, selection: dict, max_chars: int = 120_0
             'sentence':e.get('sentence','')})
     for e in selection.get('context_only', []):
         if not any(f"[CONTEXT ONLY {e['id']} |" in d['text'] for d in packets):
-            continue  # Context-only evidence not adjacent to a primary is not transmitted.
+            continue
         sent_rows.append({'evidence_id':e['id'],'paragraph_id':e['paragraph_id'],
             'page':e.get('page'), 'section':e.get('section_role'),
             'source_kind':e.get('source_kind'), 'send_as':'CONTEXT ONLY',
@@ -1577,10 +1480,7 @@ def transmission_tables(structure: dict, selection: dict, max_chars: int = 120_0
 
 
 def figure_inspector(structure: dict, paper_output_dir: Path):
-    """Inspect SAVED Docling crop pixels + structured extractions without paid vision.
-
-    Does not request any model interpretation and never changes vision approvals.
-    """
+    """Look at the saved Docling crops and extractions without paying for vision."""
     try:
         import ipywidgets as w
         import pandas as pd
@@ -1588,8 +1488,6 @@ def figure_inspector(structure: dict, paper_output_dir: Path):
     except ImportError as exc:
         raise ImportError('Install ipywidgets, pandas and IPython for crop inspection') from exc
     root = Path(paper_output_dir).resolve()
-    # Excluded decorative pictures are audit-only, not preflight figures.
-    # They can be inspected manually by explicitly choosing Show all.
     items = ([('figure', x) for x in structure.get('figures', [])]
              + [('table', x) for x in structure.get('tables', [])]
              + [('excluded decorative', x) for x in structure.get('excluded_decorative_pictures', [])])
@@ -1658,11 +1556,7 @@ def figure_inspector(structure: dict, paper_output_dir: Path):
 
 
 def review_summary_table(review: dict, candidate_stage: dict):
-    """Human-readable pandas review dashboard; never changes selection.
-
-    review_summary() remains the machine-readable dict; review_widget() is
-    the interactive Jupyter editor. The table is a convenient status display.
-    """
+    """Review status as a pandas table. Doesn't change anything."""
     import pandas as pd
     state = review_summary(review, candidate_stage)
     rows=[]
@@ -1681,10 +1575,7 @@ def review_summary_table(review: dict, candidate_stage: dict):
 
 def review_widget(structure: dict, candidate_stage: dict, review_path: Path, resolver,
                   *, show_all: bool = False):
-    """Default ambiguous/unmatched evidence reviewer; toggle to inspect every line.
-
-    Review status is binary. Decision controls are separate optional overrides.
-    """
+    """Reviewer for unclear or unmatched evidence; you can switch to see every line."""
     try:
         import ipywidgets as w
         from html import escape

@@ -1,8 +1,7 @@
-"""V4 source-scoped, paragraph-aware scientific event candidate extraction.
+"""Rule-based extraction of scientific events from each paragraph.
 
-This is a conservative rule-based baseline. Neither the model nor a lexical
-ontology match can certify scientific truth. Replaying source corrections
-rebuilds dependent records rather than silently retaining stale edges.
+A simple, careful baseline. Neither the model nor a term match proves anything is true. When the
+source is corrected, dependent records get rebuilt instead of keeping old edges.
 """
 from collections import Counter, defaultdict
 import re
@@ -30,7 +29,6 @@ def _ordered_evidence(structure):
     rows=list(structure.get('semantic_evidence',[]))
     porder={p['id']:i for i,p in enumerate(structure.get('paragraphs',[]))}
     if not porder:return rows
-    # Stable source order; offsets absent from synthetic fixtures stay stable.
     return [e for _,e in sorted(enumerate(rows),key=lambda x:(porder.get(x[1].get('paragraph_id'),len(porder)),x[1].get('span_start') if isinstance(x[1].get('span_start'),int) else x[0],x[0]))]
 
 
@@ -42,7 +40,6 @@ def _candidate_materials(e):
     text=e['sentence']; rows=[]
     for f in find_formula_mentions(text):
         rows.append({'role':'input_material','formula':f['composition']['normalized'],'mention':span(e,f['start'],f['end'])})
-    # Element symbols explicitly defined in parentheses, not arbitrary capitals.
     for m in re.finditer(r'\b[A-Z][a-z]{2,20}\s*\(([A-Z][a-z]?)\)',text):
         if m[1] in ELEMENTS:rows.append({'role':'input_material','formula':m[1],'mention':span(e,m.start(1),m.end(1))})
     return rows
@@ -50,8 +47,6 @@ def _candidate_materials(e):
 
 def _respectively(e, ev):
     text=e['sentence']
-    # General equal-length lists of temperatures and durations with units on
-    # each item. Shared trailing units are deliberately left for review.
     tpat=r'\d+(?:\.\d+)?\s*°\s*C';dpat=r'\d+(?:\.\d+)?\s*h\b'
     def listpat(p):return p+r'(?:\s*,\s*'+p+r')*\s*,?\s*and\s*'+p
     m=re.search(r'(?P<t>'+listpat(tpat)+r').*?(?P<d>'+listpat(dpat)+r')\s*,?\s*respectively',text,re.I)
@@ -90,8 +85,6 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
             classifications.extend(dict(h,evidence_id=eid,category='source_object_reference') for h in hits);continue
         local=[]
         for m in mentions(e):
-            # A formula does not prove two physically distinct specimens are identical.
-            # Definite composition-matched references may resolve only if unique.
             scope=[r for r in ctx.recent if not m['formula'] or r.get('formula')==m['formula']]
             antecedent,ranked=resolve(m['label'],scope,focus_id=ctx.focus_id) if m['definite'] else (None,[])
             m['antecedent_candidates']=ranked
@@ -104,11 +97,7 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
                 m['resolved_entity_id']=antecedent['entity_id'];m['antecedent_evidence']=antecedent['evidence']
             elif m['definite'] and ranked:m['resolved_entity_id']=None
             else:
-                # An explicit specimen noun is source-supported, even if its
-                # lineage is unknown. Definite unresolved identity is flagged.
                 m['resolved_entity_id']=m['id'];m['identity_status']='new_candidate' if not m['definite'] else 'unresolved_identity_candidate';entities[m['id']]=m
-                # An explicit result noun may identify a previously implicit output.
-                # Link it to the last compatible preparation event as a candidate.
                 if m['kind']=='mixture' and 'resulting' in m['label'].lower():
                     prior=[x for x in ctx.events if x['event_type'] in ('Mixing','Grinding') and x['attribution']!='literature_or_uncertain']
                     if prior:
@@ -116,7 +105,6 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
                         parent['outputs'].append({'entity_id':m['id'],'span':m['span'],'status':'cross_sentence_output_candidate'})
             local.append(m);mentions_log.append(m)
         active_hits=[]
-        # Unknown legacy processing stems remain visible as specific review gaps.
         from .scientific_semantic_graph import _PROCESS_HINT
         for legacy in _PROCESS_HINT.finditer(text):
             if not any(h['start']<=legacy.start()<h['end'] for h in hits):
@@ -130,7 +118,6 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
         for i,h in enumerate(active_hits):
             typ=h['type'];ev=ScientificEvent(stable_id('EV4_',paper_id,eid,h['start']),typ,h['category'],span(e,h['start'],h['end']))
             ev.attribution='literature_or_uncertain' if _SCOPE.search(text) or e.get('section_role')=='introduction' else 'reported_or_unspecified'
-            # Restrict participant search to this clause, not arbitrary sentence nouns.
             clause_start=max(text.rfind(';',0,h['start'])+1, prev.trigger['end'] if prev else 0)
             nearby=[m for m in local if clause_start<=m['span']['start'] and m['span']['end']<=h['start'] and m['resolved_entity_id']]
             nearest=nearby[-1] if nearby else None
@@ -142,7 +129,6 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
             elif coordinated and prev.participants and not nearby:ev.participants=list(prev.participants)
             elif typ in ('Mixing','Grinding','Weighing') and material_parts:ev.participants=list(material_parts)
             elif (re.search(r'\b(?:heating|cooling)\b',h['text'],re.I) or h['category']=='composite') and not nearby:
-                # Implicit subject requires a unique active specimen, no forced recency winner.
                 recent=[r for r in ctx.recent if r.get('identity_status')!='unresolved_identity_candidate']
                 focused=[r for r in recent if r['id']==ctx.focus_id]
                 chosen=focused or recent
@@ -176,14 +162,11 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
             for c in children:c['context_ordinal']=ctx.ordinal
             events.append(row);events.extend(children);ctx.events.extend([row,*children]);prev=ev
             if ev.outputs and ev.attribution!='literature_or_uncertain':ctx.focus_id=ev.outputs[-1]['entity_id']
-            # A quench may change state but cannot prove the product is the
-            # same pellet identity. Clear focus until an explicit specimen is reintroduced.
             if ev.event_type=='Quenching':ctx.focus_id=None
             if ev.resolution_status=='unresolved':
                 reason='ambiguous_event_classification' if h['category']=='ambiguous' else 'uncertain_attribution' if ev.attribution=='literature_or_uncertain' else 'ambiguous_antecedent' if len(nearby)>1 or nearest and len(nearest['antecedent_candidates'])>1 else 'unresolved_coreference' if uncertain_identity else 'missing_event_participant'
                 diagnostics.append({'evidence_id':eid,'event_id':ev.id,'reason':reason,'severity':'blocking','trigger':ev.trigger})
                 packets.append({'packet_id':stable_id('PK4_',ev.id),'evidence_id':eid,'event':row,'current_paragraph':[{'id':x['id'],'sentence':x['sentence']} for x in by_par[e.get('paragraph_id')]],'preceding_context':snapshots[eid],'local_entities':local,'allowed_actions':['resolve_antecedent','resolve_event_reference','classify_event','split_event','bind_participants','bind_quantity','propose_entity','propose_ontology_mapping','propose_ontology_extension','reject_candidate','abstain']})
-        # Only after processing this sentence may its mentions enter context.
         for m in local:
             if m.get('resolved_entity_id')==m['id'] and not _SCOPE.search(text) and e.get('section_role')!='introduction':ctx.remember(m)
         ctx.paragraphs.append({'evidence_id':eid,'paragraph_id':e.get('paragraph_id'),'sentence':text,'ordinal':ctx.ordinal})
@@ -192,5 +175,5 @@ def parse_paragraphs(paper_id, structure, *, window=3, ontology=None, decisions=
 
 
 def reconcile(paper_id, structure, **kwargs):
-    """Replay from original evidence after corrections; no stale dependent IDs."""
+    """Rebuild from the original evidence after corrections, so no stale IDs are left."""
     return parse_paragraphs(paper_id, structure, **kwargs)

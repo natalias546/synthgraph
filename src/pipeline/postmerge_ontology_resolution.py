@@ -1,9 +1,7 @@
-"""One post-merge ontology-resolution attempt for EVERY scientific statement.
+"""Re-run ontology matching on every statement after all the merging is done.
 
-Regardless of whether a source record came from a deterministic pass, a hybrid
-clarification, or an LLM, it is (re)aligned against the currently active ontology
-AFTER all modifications have been merged.  This is intentionally offline and
-read-only: an accepted candidate is NOT automatically a canonical assertion.
+It doesn't matter whether a record came from the rules or the model; it all gets checked against the
+current ontology. Offline and read-only. Passing doesn't make it canonical.
 """
 from __future__ import annotations
 
@@ -24,12 +22,10 @@ def _source_ids(row: dict) -> set[str]:
 
 
 def _link_unambiguous_endpoints(record: dict) -> None:
-    """Link only unique, identical source-grounded entity labels.
+    """Only link identical entity labels from the same source.
 
-    Never fuzzy-match, guess a scientific referent, or link across unrelated
-    papers/paragraphs merely because an entity has the same broad noun phrase.
-    An existing correct ID stays authoritative; an unsupported LLM-edited ID
-    will be dropped rather than retained as if its meaning were unchanged.
+    No fuzzy matching, and no linking across papers just because the words match. A model-edited ID that
+    isn't supported gets dropped.
     """
     by_id = {e['entity_id']: e for e in record.get('entities', [])}
     by_label: dict[str, list[dict]] = defaultdict(list)
@@ -43,8 +39,6 @@ def _link_unambiguous_endpoints(record: dict) -> None:
             label = normalize(part.get('label', ''))
             linked = by_id.get(part.get('id'))
             field_method = ((statement.get('field_provenance') or {}).get(part_name) or {}).get('method')
-            # If a model changed a lexical label but kept an old ID, the ID
-            # cannot silently acquire the model's new semantics.
             if linked and field_method in ('hybrid', 'llm') and label and label != normalize(linked.get('label','')):
                 part['id'] = None
                 linked = None
@@ -54,9 +48,6 @@ def _link_unambiguous_endpoints(record: dict) -> None:
             if linked:
                 continue
             if part.get('id') is not None:
-                # Legacy facts may use record IDs that do not exist in the
-                # post-merge typed entity table.  Do not treat those IDs as
-                # resolved; only the same-evidence exact link can repair them.
                 statement.setdefault('resolution',{}).setdefault('history',[]).append({
                     'stage': 'post_merge_entity_linking', 'part': part_name,
                     'decision': 'unresolved_legacy_identifier', 'old_id':part['id']})
@@ -68,8 +59,6 @@ def _link_unambiguous_endpoints(record: dict) -> None:
             if len(candidates) != 1:
                 continue
             candidate = candidates[0]
-            # A matched label must co-occur in exactly the source sentence
-            # supporting this statement, not just elsewhere in the paper.
             if not (_source_ids(candidate) & _source_ids(statement)):
                 continue
             part['id'] = candidate['entity_id']
@@ -128,13 +117,9 @@ def resolve_unified_statements(merged: dict, resolver, *, proposals: dict | None
                                registry_path: Path | None = None,
                                structure: dict | None = None,
                                auto_resolve: bool = True) -> dict:
-    """Refresh ontology resolution for all algorithmic, hybrid and LLM facts.
+    """Redo ontology matching for all facts after the final merge.
 
-    Revalidates mappings against the *active* ontology after the final merge,
-    rather than assuming pre-LLM IRI assignments still apply to edited labels.
-    A registered relationship must have compatible endpoint types.  Internal
-    numeric/measurement schema roles remain typed candidates until a defensible
-    property/value representation is supplied.
+    Relations need compatible endpoint types. Internal measurement roles stay candidates.
     """
     out = deepcopy(merged)
     _link_unambiguous_endpoints(out)
@@ -145,8 +130,6 @@ def resolve_unified_statements(merged: dict, resolver, *, proposals: dict | None
     out = align_preflight(out, resolver)
     if proposals:
         out = apply_approved_registry(out, proposals, resolver)
-    # Reuse registry decisions for gaps CREATED by hybrid/LLM amendments after
-    # pre-flight. Offline by construction; this never invokes the model.
     additional = None
     if registry_path is not None and structure is not None:
         additional = propose_gap_mappings(
@@ -168,8 +151,6 @@ def resolve_unified_statements(merged: dict, resolver, *, proposals: dict | None
                     'approved_registry_hits':sum(bool(x.get('approved')) for x in all_proposals),
                     'postmerge_local_only': True}}
     out = validate_statements(out)
-    # The semantic graph is the common RDF-ready representation for all
-    # algorithmic, hybrid and LLM amendments; statements are its audit views.
     from .scientific_semantic_graph import merge_unified_semantic_graph
     merge_unified_semantic_graph(out, structure=structure, resolver=resolver)
     by_id = {e['entity_id']: e for e in out.get('entities', [])}

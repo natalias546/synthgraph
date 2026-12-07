@@ -1,10 +1,8 @@
-"""Stage 6 — Entity resolution.
+"""Entity resolution.
 
-Within a paper: duplicate measurements (e.g. the same value from parsed text and from
-a transcribed table) are merged, keeping all evidence.
-Across papers: MATERIALS are merged into global nodes by (ontology class, normalized
-name/formula). Samples, process steps and measurements are NEVER merged across papers:
-they are paper-specific instances. Every original surface form is kept.
+Within a paper, duplicate measurements (e.g. the same value from the text and a table) are merged.
+Across papers, materials are merged by class and normalized name or formula. Samples, steps and
+measurements are never merged across papers.
 """
 from __future__ import annotations
 
@@ -15,7 +13,6 @@ import unicodedata
 
 from ..ontology_loader import Profile
 
-# Edit/extend: common spelling variants that should resolve to the same material key.
 MATERIAL_SYNONYMS = {
     "c-si": "crystalline silicon", "crystalline si": "crystalline silicon", "monocrystalline silicon": "crystalline silicon",
     "mono-si": "crystalline silicon", "mc-si": "multicrystalline silicon", "poly-si": "polycrystalline silicon",
@@ -35,10 +32,9 @@ def material_key(name: str, formula: str | None = None) -> str:
 
 
 def _value_key(m: dict):
-    """Only merge observations of the same quantity under the same conditions.
+    """Only merge measurements of the same thing under the same conditions.
 
-    Two unresolved properties are *not* the same just because both have class
-    OTHER (e.g. RRR and magnetoresistance at the same numeric value).
+    Two OTHER properties aren't the same just because they have the same value.
     """
     v = m.get("value_si") if m.get("value_si") is not None else m.get("value")
     prop = m.get("property_iri") or (
@@ -57,7 +53,7 @@ def _value_key(m: dict):
 
 
 def resolve_paper(validated: dict) -> dict:
-    """Merge duplicate measurements within one paper (keeps all evidence and both IDs)."""
+    """Merge duplicate measurements in one paper, keeping all evidence."""
     validated = copy.deepcopy(validated)
     kept, seen, merges = [], {}, []
     for it in validated["items"]:

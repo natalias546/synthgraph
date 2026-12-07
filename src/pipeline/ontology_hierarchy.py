@@ -1,4 +1,4 @@
-"""Offline named-class/property index for RDF/XML OWL (no reasoner or network)."""
+"""Offline index of named classes and properties from an RDF/XML OWL file."""
 from collections import defaultdict, Counter
 from pathlib import Path
 import hashlib, json, re, xml.etree.ElementTree as ET
@@ -71,7 +71,6 @@ class HierarchyIndex:
         return {'term':term,'status':status,'candidates':[{'iri':i,'labels':self.classes[i]['labels'],'parents':self.classes[i]['parents']} for i in ids[:20]]}
     def audit(self):
         classes=self.classes; depths={};cycles=set()
-        # Minimum depth from known asserted roots, with external roots counted as depth 1.
         children=defaultdict(list);queue=[]
         from collections import deque
         for iri,row in classes.items():
@@ -88,10 +87,9 @@ class HierarchyIndex:
 
 
 def preferred_annotations(row, field, language='en', limit=None):
-    """Keep legacy strings for extraction; select tagged annotations for review only."""
+    """Keep plain strings for extraction; pick tagged annotations for review only."""
     entries=row.get('annotations',{}).get(field)
     if entries is None:
-        # Legacy index cannot distinguish untagged from foreign text. Fail closed for definitions.
         return [] if field=='definitions' else list(row.get(field,[]))[:limit]
     preferred=[a['text'] for a in entries if a['lang'].split('-')[0]==language.lower()]
     fallback=[a['text'] for a in entries if a['lang'] in ('und','')]

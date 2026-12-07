@@ -1,21 +1,12 @@
-"""Write extracted graph data into Neo4j.
+"""Load extracted graph data (APOC-style JSON lines) into Neo4j.
 
-Reads node/relationship JSON-lines files in Neo4j's APOC export format, i.e. what
-`python -m src.extract` writes to data/graph/ (and the format of the feder-graph/
-export, see scripts/transfer_feder_neo4j.py):
-
-    {"type": "node", "id": "...", "labels": ["KGNode", "Sample"], "properties": {...}}
-    {"type": "relationship", "id": "...", "label": "MEASURED_ON",
-     "start": {"id": "..."}, "end": {"id": "..."}, "properties": {...}}
-
-Every node is MERGEd on (:KGNode {kg_key}). Ontology classes created by
-`python -m src.ontology_loader` use their IRI as kg_key, so INSTANCE_OF edges from
-extracted nodes attach to the ontology hierarchy already in the database.
+This is what `python -m src.extract` writes to data/graph/. Nodes are merged on kg_key, and
+ontology classes use their IRI as kg_key, so INSTANCE_OF edges hook into the class tree.
 
 Usage:
-    python -m src.ontology_loader          # once: constraints + ontology classes
+    python -m src.ontology_loader          # once: constraints and ontology classes
     python -m src.load_graph               # load data/graph/*.jsonl
-    python -m src.load_graph --replace     # first remove previously loaded extraction nodes
+    python -m src.load_graph --replace     # remove earlier extraction nodes first
 """
 from __future__ import annotations
 
@@ -28,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _q(name: str) -> str:
-    """Backtick-quote a label / relationship type for Cypher."""
+    """Wrap a label or relationship type in backticks for Cypher."""
     return "`" + str(name).replace("`", "``") + "`"
 
 
@@ -54,14 +45,10 @@ def read_jsonl(path: Path):
 def load_jsonl(driver, nodes_file: Path, rels_file: Path | None = None, *, source: str = "extraction",
                key_prefix: str = "", use_property_key: bool = True, database: str | None = None,
                replace: bool = False, batch: int = 500) -> dict:
-    """Load APOC-format JSONL into Neo4j.
-
-    key: properties.kg_key when present and use_property_key, else key_prefix + record id.
-    source: stored on every non-ontology node; `replace=True` first deletes nodes with that source.
-    """
+    """Load APOC-style JSONL into Neo4j. With replace=True, nodes from the same source are deleted first."""
     nodes = [r for r in read_jsonl(nodes_file) if r.get("type", "node") == "node"]
     rels = [r for r in read_jsonl(rels_file) if r.get("type") == "relationship"] if rels_file and Path(rels_file).exists() else []
-    if rels_file is None:  # single mixed file
+    if rels_file is None:
         rels = [r for r in read_jsonl(nodes_file) if r.get("type") == "relationship"]
 
     def key_of(rec_id, props=None):
@@ -84,7 +71,7 @@ def load_jsonl(driver, nodes_file: Path, rels_file: Path | None = None, *, sourc
     by_type: dict[str, list] = {}
     for r in rels:
         s, t = keys.get(str(r["start"]["id"])), keys.get(str(r["end"]["id"]))
-        if s is None or t is None:  # endpoint not in this file (e.g. an ontology class): use the raw id
+        if s is None or t is None:
             s = s or key_of(r["start"]["id"], {"kg_key": str(r["start"]["id"])} if use_property_key else None)
             t = t or key_of(r["end"]["id"], {"kg_key": str(r["end"]["id"])} if use_property_key else None)
         by_type.setdefault(r["label"], []).append({"s": s, "t": t, "k": f"{source}:{r.get('id')}",

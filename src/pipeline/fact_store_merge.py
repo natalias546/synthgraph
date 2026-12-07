@@ -1,8 +1,7 @@
-"""One readable, provenance-preserving store of algorithmic + LLM-assisted facts.
+"""One readable store of the rule-based and model-assisted facts.
 
-No provider calls. Provider decisions cannot bypass source/ontology validation.
-The public 'statements' are the same records for either resolution route; a
-single statement is updated, never copied into an independent LLM graph.
+No API calls. Model answers can't skip the source and ontology checks. Each statement is updated in
+place rather than copied into a separate model graph.
 """
 from __future__ import annotations
 
@@ -46,11 +45,10 @@ def _status(fact):
 
 def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
                           structure: dict, *, context_output=None, resolved=None) -> dict:
-    """Merge source-grounded records and audited LLM clarifications.
+    """Merge the source records with the reviewed model clarifications.
 
-    The schema stores all *claims* for inspection, while `validated_statements`
-    lists only assertions that passed the configured checks. Any unresolved
-    claim stays separate from the canonical Neo4j projection.
+    All claims are kept for inspection; `validated_statements` lists only the ones that passed. Unresolved
+    claims stay out of the main Neo4j graph.
     """
     context_output = context_output or {}
     result = deepcopy(preflight)
@@ -76,9 +74,6 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
         ev_ids = _linked_sentence_ids(fact.get("provenance", {}).get("evidence", []), index, by_pid)
         if not ev_ids:
             continue
-        # A reconciled, source-anchored LLM relationship is an *amendment* to
-        # the preflight statement linked by the original ambiguity question,
-        # not a second parallel proposition with a new opaque identifier.
         d = fact.get('data') or {}
         qid = d.get('source_ambiguity_id') or fact.get('resolution', {}).get('ambiguity_id')
         if (kind in ('qualified_claim', 'context_relation_candidate') and
@@ -86,7 +81,6 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
             candidate_ids = question_by_id[qid].get('statement_ids', [])
             matches = [by_stmt[sid] for sid in candidate_ids if sid in by_stmt and
                        set(ev_ids) & {e['evidence_id'] for e in by_stmt[sid].get('evidence', [])}]
-            # An original sentence-level claim is the safest update target.
             targets = [s for s in matches if s['kind'] == 'source_claim']
             if len(targets) == 1:
                 target = targets[0]
@@ -94,8 +88,6 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
                 obj = str(d.get('object_text') or '').strip()
                 phrase = str(d.get('relation_phrase') or '').strip()
                 if subject and obj and phrase:
-                    # Meaning is an audited proposal: never inject a predicate
-                    # IRI or create an unvalidated canonical graph edge.
                     target['subject']['label'] = subject
                     target['object']['label'] = obj
                     target['predicate']['label'] = phrase
@@ -112,12 +104,8 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
                         target.setdefault('field_provenance', {}).setdefault(field, {}).update({
                             'method': 'hybrid', 'llm_decision_id': qid,
                             'evidence_ids': ev_ids})
-                    # The claim remains provisional unless independent checks
-                    # prove its ontology property and both endpoints.
                     continue
         matches = [s for s in by_record.get(record_id, []) if s.get("kind") == kind]
-        # Even if a source assertion is also in legacy facts, there must be at
-        # most ONE source proposition with the same grounding/record ID.
         if not matches and kind == "source_assertion":
             matches = [s for s in by_record.get(record_id, []) if s.get("kind") == "source_claim"]
         if not matches:
@@ -172,20 +160,15 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
                 "stage": "post_extraction_validation", "source_record_id": record_id,
                 "graph_status": _status(fact),
                 "method": fact["resolution"].get("method", "unrecorded")})
-            # The post-LLM validated status is authoritative for the *record*,
-            # but never assert an unmapped arbitrary semantic relation as OWL.
             s["validation"].setdefault("extraction_validation_status", _status(fact))
             if fact["resolution"].get("llm_assisted"):
                 s["resolution"]["llm_assisted"] = True
                 s["resolution"]["method"] = "hybrid" if (
                     s["resolution"].get("method") == "algorithmic") else "llm"
-            # Preserve actual active ontology IRI if the review resolver supplied one.
             iri = fact.get("validation", {}).get("ontology_iri")
             if iri and not s["predicate"].get("ontology_iri") and s.get("kind") == "relation":
                 s["predicate"]["ontology_iri"] = iri
 
-    # Attach only audited LLM resolutions to the *original* preflight statement.
-    # No synthetic standalone claims are promoted from unrequested LLM prose.
     audits = context_output.get("reconciliation_audit", [])
     questions = {q["id"]: q for q in preflight.get("ambiguity_queue", [])}
     for decision in audits:
@@ -208,13 +191,10 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
                 s.setdefault('field_provenance', {}).setdefault('predicate', {}).update({
                     'method': 'hybrid', 'llm_decision_id': decision.get('ambiguity_id'),
                     'validation_stage': 'post_llm_evidence_check'})
-                # LLM support is *not* proof of OWL mapping, causation, or truth.
             else:
                 s["validation"].setdefault("notes", []).append(
                     "LLM abstained or source/semantic checks failed")
 
-    # Idempotent deduplication by source grounding, endpoints and semantic kind.
-    # Do not collapse distinct conditions or opposite claims.
     dedup = {}
     for s in statements:
         key = (s.get("kind"), tuple(e["evidence_id"] for e in s.get("evidence", [])),
@@ -229,8 +209,6 @@ def merge_validated_facts(paper_id: str, preflight: dict, legacy_facts: dict,
     result["statements"] = deduplicate_safe_statements(list(dedup.values()))
     for item in result["statements"]:
         normalize_display(item)
-    # The same deterministic structural and ontology checks are run after the
-    # LLM merge. LLM confidence can never bypass these safety checks.
     from .graph_semantic_validator import validate_statements
     result = validate_statements(result)
     result["version"] = VERSION

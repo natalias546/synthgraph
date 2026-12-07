@@ -1,8 +1,7 @@
-"""Offline clause, citation, specimen, and discourse provenance proposals.
+"""Offline guesses about clauses, citations, samples and where claims come from.
 
-Every assertion is a source-backed *candidate*, never a verified finding.
-The source is immutable: all offsets index the original semantic-evidence sentence.
-No referenced paper is treated as verified without accessing that paper.
+Everything here is a candidate. Offsets point into the original sentence, and cited papers are never
+treated as verified.
 """
 from __future__ import annotations
 import hashlib
@@ -36,7 +35,7 @@ _EPIS = {"approximately","notably"}
 
 
 def classify_surface(phrase: str, sentence: str = "") -> dict:
-    """A phrase-level routing decision, never an OWL class assignment."""
+    """A routing decision for a phrase, not an OWL class."""
     key = " ".join(re.findall(r"[\w]+", phrase.casefold()))
     context=sentence.casefold()
     if key=="well" and "quantum well" in context:return {"route":"scientific_entity", "reason":"quantum well is a scientific phrase"}
@@ -81,7 +80,7 @@ def _references(sentence:str, eid:str):
 
 
 def _clauses(sentence:str)->list[tuple[int,int,str]]:
-    """Segment only explicit contrast markers and semicolons, never author initials."""
+    """Split only on clear contrast words and semicolons, never on author initials."""
     splits=[0]
     for m in re.finditer(r"\s*;\s*|(?<=,)\s+(?=(?:whereas|while|however|in contrast)\b)",sentence,re.I):
         if m.start()>splits[-1]+15 and len(sentence)-m.end()>15:splits.append(m.end())
@@ -94,7 +93,7 @@ def _clauses(sentence:str)->list[tuple[int,int,str]]:
 
 
 def _classify_claim(text:str, section:str, refs:list)->tuple[str,str,str,str]:
-    """Origin, claim_kind, epistemic_status, reason. Conservative: never verify origin."""
+    """Origin, kind, certainty and reason. Origin is never marked as verified."""
     prior=bool(_CITED_CUE.search(text))
     local=bool(_CURRENT_CUE.search(text))
     if (prior or (refs and _COMPARISON.search(text))) and local: origin='mixed_current_and_cited'
@@ -118,12 +117,11 @@ def _classify_claim(text:str, section:str, refs:list)->tuple[str,str,str,str]:
 
 
 def enrich_claim_provenance(structure:dict)->dict:
-    """Append derived candidate assertions, reference targets, specimen links, and routing."""
+    """Add candidate claims, reference targets, sample links and routing."""
     assertions=[]; refs=[]; sample_mentions=[]; routes=[]; relation_candidates=[]
     evidence=structure.get('semantic_evidence',[])
     by_par=defaultdict(list)
     for e in evidence:by_par[e['paragraph_id']].append(e)
-    # Keep specimen linkage local to a paragraph. Cross-paragraph pronouns remain unresolved.
     for e in evidence:
         if e.get('source_kind') in ('bibliographic_entry','figure','table') or e.get('section_role') in ('references','acknowledgements','author_info','front_matter'):
             continue
@@ -148,7 +146,6 @@ def enrich_claim_provenance(structure:dict)->dict:
             if len(clause)<12:continue
             relevant=[x['id'] for x in current_refs if a<=x['span_start']<b]
             origin,kind,epistemic,reason=_classify_claim(clause,e.get('section_role',''),relevant)
-            # Only declare candidate assertions with plausible scientific content.
             if not (e.get('scientific_roles') or relevant or _COMPARISON.search(clause)
                     or _COMPUTED.search(clause) or _SPECIMEN.search(clause)):
                 continue
@@ -173,7 +170,6 @@ def enrich_claim_provenance(structure:dict)->dict:
                     'relation_type':'causal_attribution','cue':_CAUSAL.search(clause).group(),
                     'left_assertion_id':None,'right_assertion_id':None,
                     'status':'qualified_claim_only','evidence_ids':[eid]})
-    # Collapse reference targets by (document object type, printed label), retaining every mention.
     bibliography=[{'id':_stable_id('BIB_',p['id']), 'ordinal':i+1,
                  'source_paragraph_id':p['id'], 'literal_reference':p.get('text',''),
                  'resolution_status':'source_bibliography_entry'}
@@ -185,8 +181,6 @@ def enrich_claim_provenance(structure:dict)->dict:
             hit=bibliography_by_number.get(r['target_label'])
             if hit:
                 r['bibliography_entry_id']=hit['id']
-                # When reference numbers are inferred from unnumbered bibliography
-                # order, the link MUST NOT be treated as verified.
                 r['reference_resolution_status']='proposed_ordinal_link_needs_verification'
     refs_by_target=defaultdict(list)
     for r in refs:refs_by_target[(r['kind'],r['target_label'].lower())].append(r['id'])
@@ -210,11 +204,9 @@ def enrich_claim_provenance(structure:dict)->dict:
 
 
 def link_specimen_mentions(structure:dict, pass1:dict)->list[dict]:
-    """Candidate-only specimen links to Pass1 sample IDs, never a forced match.
+    """Link mentions to pass 1 sample IDs only when it's clear.
 
-    A scientific formula cannot distinguish multiple differently treated samples.
-    Link only when the material formula resolves to precisely one sample in this
-    paper; all other references remain unresolved for human/LLM attention.
+    A formula can't tell differently treated samples apart, so only link when the formula matches exactly one sample.
     """
     samples=pass1.get('samples',[])
     materials={m.get('id'):m for m in pass1.get('materials',[])}
@@ -224,7 +216,6 @@ def link_specimen_mentions(structure:dict, pass1:dict)->list[dict]:
         for matid in s.get('material_ids',[]):
             mat=materials.get(matid,{})
             if mat.get('formula'):formulas[canon(mat['formula'])].add(s['id'])
-        # Only explicit formula-like sample names, never general specimen words.
         name=s.get('name_in_paper','')
         for m in _FORMULA.finditer(name):
             if re.search(r'\d',m.group()) and len(canon(m.group()))>=4:

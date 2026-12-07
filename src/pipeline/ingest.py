@@ -1,9 +1,7 @@
-"""Stage 1 — PDF ingestion: lines with typography, reading order, superscripts, ruled tables.
+"""Older PDF parser (pdfplumber): lines with font info, reading order, superscripts and ruled tables.
 
-Design taken from the publication-structure notebook: work from characters, infer
-two-column vs. spanning layout per page, keep geometry private, and never drop
-content silently. Superscripts are kept as ^{...} instead of deleted, because in
-materials papers they are often exponents (cm^{-3}, 10^{15}) rather than citations.
+Works from the characters, figures out one- vs two-column layout per page and never drops text quietly.
+Superscripts are kept as ^{...} because in materials papers they're usually exponents (cm^{-3}), not citations.
 """
 from __future__ import annotations
 
@@ -27,7 +25,7 @@ def _body_font_size(pdf) -> float:
 
 
 def _line_text(chars: list[dict]) -> tuple[str, dict]:
-    """Rebuild text from characters, inserting spaces by gap and marking superscripts."""
+    """Rebuild text from characters, adding spaces at gaps and marking superscripts."""
     chars = sorted((c for c in chars if c.get("text", "") != ""), key=lambda c: c["x0"])
     visible = [c for c in chars if c["text"].strip()]
     if not visible:
@@ -82,9 +80,8 @@ def _line_text(chars: list[dict]) -> tuple[str, dict]:
 def _group_lines(chars: list[dict], tol: float = 1.2) -> list[list[dict]]:
     """Group characters into lines.
 
-    Phase 1 groups by baseline (char bottom). Phase 2 attaches short runs of smaller
-    characters (super/subscripts such as cm^-3 or Al2O3) to the line they sit inside,
-    choosing the closest line, so an exponent is never glued to the line above.
+    First by baseline, then small runs of super/subscripts get attached to the line they sit in, so an
+    exponent never ends up on the line above.
     """
     rows: list[list[dict]] = []
     for c in sorted(chars, key=lambda c: c["bottom"]):
@@ -92,9 +89,6 @@ def _group_lines(chars: list[dict], tol: float = 1.2) -> list[list[dict]]:
             rows[-1].append(c)
         else:
             rows.append([c])
-    # Split a baseline row at large horizontal gaps (column gutter, table cells), so text
-    # from two columns that happens to share a baseline stays in separate lines. Nature's
-    # gutter is only ~1.4 em, so the cut sits at 1 em (word spaces stay well below that).
     lines: list[list[dict]] = []
     for row in rows:
         row.sort(key=lambda c: c["x0"])
@@ -119,7 +113,6 @@ def _group_lines(chars: list[dict], tol: float = 1.2) -> list[list[dict]]:
     hosts = [i for i, inf in enumerate(infos)]
     merged = set()
     for i, inf in enumerate(infos):
-        # Candidate fragment: few characters, every one smaller than the surrounding text.
         best, best_d = None, None
         for j in hosts:
             if j == i or j in merged:
@@ -132,7 +125,6 @@ def _group_lines(chars: list[dict], tol: float = 1.2) -> list[list[dict]]:
                 continue
             if inf["x1"] < h["x0"] - 5 or inf["x0"] > h["x1"] + 5:
                 continue
-            # Fragments are short pieces interleaved with the host's characters.
             if inf["n"] > 12 and not (h["x0"] <= inf["x0"] and inf["x1"] <= h["x1"]):
                 continue
             d = abs(centre - (h["top"] + h["bottom"]) / 2)
@@ -147,10 +139,7 @@ def _group_lines(chars: list[dict], tol: float = 1.2) -> list[list[dict]]:
 def _find_gutter(page, body_size: float) -> float | None:
     """Return the x position of a two-column gutter, or None for single-column pages.
 
-    Uses line pieces (lines are already split at large horizontal gaps): in a two-column
-    page most pieces lie entirely left or right of the gutter and only full-width lines
-    (title, abstract, wide tables) cross it; in a single-column page most lines cross.
-    Works even when the two columns' baselines are not aligned.
+    On a two-column page most line pieces sit fully on one side of the gutter; only full-width lines cross it.
     """
     chars = [c for c in page.chars if c["text"].strip() and c["size"] >= body_size * 0.8]
     if len(chars) < 150:
@@ -178,7 +167,7 @@ def _inside(c, bbox, pad=1.0):
 
 
 def ingest_pdf(pdf_path: Path) -> dict:
-    """Return {source, body_font_size, pages:[{page, layout, blocks:[line|table]}]}."""
+    """Return the source, body font size and each page's layout and blocks."""
     pdf_path = Path(pdf_path)
     result = {
         "source": {"pdf": pdf_path.name, "sha256": sha256_file(pdf_path)},
@@ -191,21 +180,19 @@ def ingest_pdf(pdf_path: Path) -> dict:
         result["source"]["page_count"] = len(pdf.pages)
         for pno, page in enumerate(pdf.pages, 1):
             page = page.dedupe_chars(tolerance=1)
-            # Ruled tables: extract cells, then remove their characters from running text.
             tables = []
             try:
                 for t_index, t in enumerate(page.find_tables()):
                     rows = [[(cell or "").strip() for cell in row] for row in t.extract()]
                     if len(rows) >= 2 and max(len(r) for r in rows) >= 2:
                         tables.append({"bbox": t.bbox, "rows": rows, "index": t_index})
-            except Exception as exc:  # never fail ingestion because of a table
+            except Exception as exc:
                 result["warnings"].append(f"page {pno}: table detection failed ({type(exc).__name__})")
             chars = [c for c in page.chars if not any(_inside(c, t["bbox"]) for t in tables)]
             chars = [dict(c, text=unicodedata.normalize("NFC", c.get("text", ""))) for c in chars]
 
             gutter = _find_gutter(page, body)
             raw_lines = _group_lines(chars)
-            # Classify each line as left/right column or spanning (two-column pages).
             records = []
             for line in raw_lines:
                 if gutter is not None:
@@ -217,7 +204,6 @@ def ingest_pdf(pdf_path: Path) -> dict:
                         records.append(("left" if (x0 + x1) / 2 < gutter else "right", line))
                 else:
                     records.append(("single", line))
-            # Reading order: spanning lines cut the page into bands; left column before right in each band.
             records.sort(key=lambda r: min(c["top"] for c in r[1]))
             ordered, pending = [], {"left": [], "right": []}
 
@@ -239,12 +225,10 @@ def ingest_pdf(pdf_path: Path) -> dict:
                 text, style = _line_text(line)
                 if text:
                     blocks.append({"kind": "line", "text": text, "flow": flow, **style})
-            # Insert tables at their vertical position (approximate reading order).
             for t in tables:
                 pos = next((i for i, b in enumerate(blocks) if b["top"] > t["bbox"][1]), len(blocks))
                 blocks.insert(pos, {"kind": "table", "rows": t["rows"], "top": round(t["bbox"][1], 1),
                                     "bbox": [round(v, 1) for v in t["bbox"]], "flow": "table"})
-            # Stable block IDs, so the structure stage can prove every block is placed exactly once.
             for i, b in enumerate(blocks):
                 b["id"] = f"p{pno}.b{i}"
             result["pages"].append({

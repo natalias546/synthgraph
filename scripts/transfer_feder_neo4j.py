@@ -1,13 +1,11 @@
-"""Transfer the existing FEDER graph export (feder-graph/) into Neo4j.
+"""Load the old FEDER graph export (feder-graph/) into Neo4j.
 
-Expects Neo4j APOC JSON-lines exports in feder-graph/: either a nodes file and a
-relationships file (any *.jsonl whose name contains "node" / "rel"), or one mixed
-file. Records use APOC's internal ids, so nodes are keyed as "feder:<id>" and tagged
-source="feder-graph"; this keeps them apart from pipeline output (source="extraction").
+Expects APOC JSON-lines files: one for nodes and one for relationships, or a single mixed file.
+Nodes get ids like "feder:<id>" and source="feder-graph" so they don't mix with pipeline output.
 
 Usage (from the repo root):
     python -m scripts.transfer_feder_neo4j            # add/update
-    python -m scripts.transfer_feder_neo4j --replace  # delete earlier feder-graph nodes first
+    python -m scripts.transfer_feder_neo4j --replace  # remove old feder-graph nodes first
 """
 import argparse
 import sys
@@ -16,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.load_graph import driver_from_env, load_jsonl  # noqa: E402
+from src.load_graph import driver_from_env, load_jsonl
 
 
 def main():
@@ -33,7 +31,7 @@ def main():
         if nodes:
             print(load_jsonl(driver, nodes[0], rels[0] if rels else None, source="feder-graph",
                              key_prefix="feder:", use_property_key=False, replace=args.replace))
-        else:  # one mixed file
+        else:
             print(load_jsonl(driver, files[0], None, source="feder-graph", key_prefix="feder:",
                              use_property_key=False, replace=args.replace))
 

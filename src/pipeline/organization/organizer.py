@@ -1,4 +1,4 @@
-"""Profile A literature records: partial, open vocabulary, source-preserving."""
+"""Organizes a paper into GEMD-style records: partial, open vocabulary, always tied to the source."""
 from copy import deepcopy
 import re
 from collections import Counter
@@ -69,7 +69,6 @@ def organize(report,graph,evidence,index):
         if s.get('formula') in formulas:link(s['id'],'HAS_COMPOSITION',formulas[s['formula']],[eid])
     for e in report['events']:
         eid=e['trigger']['evidence_id'];rid=e['id'];record(rid,'ProcessRun',e['event_type'],[eid],{'event':e,'reported_execution_status':e.get('attribution'),'specification_id':None,'execution_verified':False})
-        # Explicitly stated intended setting is a specification candidate, not a measured realization.
         text=evmap.get(eid,{}).get('sentence','')
         explicit_intent=bool(re.search(r'\b(?:target|planned|intended|set\s+to|setpoint|nominal)\b',text,re.I))
         if explicit_intent and e.get('conditions'):
@@ -78,7 +77,6 @@ def organize(report,graph,evidence,index):
         if e["event_type"]=="Mixing":
             ratio = re.search(r"\bratio of\s+(\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)+)",text,re.I)
             if ratio:
-                # Ignore purities in parentheses; identify only explicitly named element symbols.
                 from .concepts import ATOMIC_NUMBERS
                 prefix = re.sub(r"\([^)]*%[^)]*\)", "",text[:e["trigger"]["start"]])
                 symbols = [s for s in re.findall(r"\b[A-Z][a-z]?\b",prefix) if s in ATOMIC_NUMBERS]
@@ -101,14 +99,11 @@ def organize(report,graph,evidence,index):
             if o['entity_id'] in records:link(rid,'HAS_OUTPUT',o['entity_id'],[eid,o['span']['evidence_id']])
         for j,q in enumerate(e['conditions']):
             span=q['span'];role=q.get('role_analysis',{}).get('role','unresolved');kind='Parameter' if role=='process_parameter' else 'Condition' if role=='experimental_condition' else 'Attribute'
-            # Reuse original paragraph condition IDs to avoid duplicate value records.
             qid=stable_id('COND4_',rid,j)
             a=record(qid,kind,q['kind'],[span['evidence_id']],{'value':value_from_quote(span['quote']),'origin':'unknown','role':role,'source_quantity':q})
-            # Keep raw text, optionally attach a candidate normalization rather than guessing a numeric value.
             normalization=[n for n in report.get('normalizations',[]) if n.get('evidence_id')==span['evidence_id'] and n.get('start')==span.get('start') and n.get('end')==span.get('end')]
             if normalization:records[a]['data']['normalizations']=normalization
             if explicit_intent:
-                # Candidate intent cue must occur before the value in the same source sentence.
                 before=text[max(0,span['start']-70):span['start']] if span['evidence_id']==eid else ''
                 if re.search(r'\b(?:target|planned|intended|set\s+to|setpoint|nominal)\b',before,re.I):
                     link(spec,'HAS_ATTRIBUTE',a,[span['evidence_id']]);records[a]['data']['origin']='specified_candidate'
@@ -119,17 +114,14 @@ def organize(report,graph,evidence,index):
             if p in records:link(p,'PRECEDES',e['id'],records[p]['evidence_ids']+records[e['id']]['evidence_ids'])
         p=e.get('parent_event_id')
         if p in records:link(p,'HAS_STEP',e['id'],records[p]['evidence_ids']+records[e['id']]['evidence_ids'])
-    # Keep source classifications even if no specialized downstream frame exists.
     for c in report['classifications']:
         eid=c['evidence_id'];category=c['category']
         if category in ('processing','composite','ambiguous'):continue
         record(stable_id('CLASS7_',pid,eid,c['start'],category),'ScientificMention',c['text'],[eid],{'classification':c})
-    # Preserve unmatched quantities as unbound evidence records, not invented property assignments.
     covered=set()
     for r in records.values():
         d=r['data'];q=d.get('source_quantity',{}).get('span') or d.get('native_attributes',{}).get('span')
         if q and 'evidence_id' in q:covered.add((q['evidence_id'],q.get('start'),q.get('end')))
-        # Known native values may not carry offsets. Only skip a literal unique match.
         raw=d.get('value',{}).get('raw')
         if raw:
             for eid in r['evidence_ids']:
@@ -142,7 +134,6 @@ def organize(report,graph,evidence,index):
             if any(i==eid and x is not None and y is not None and x<=a and b<=y for i,x,y in covered):continue
             rid=record(stable_id('UNBOUND7_',pid,eid,a,b),'UnboundAttribute',q['quantity_kind'],[eid],{'value':value_from_quote(q['text']),'origin':'unknown','span':evidence_span(e,a,b),'reason':'no established value binding'})
             issues.append({'reason':'unbound_quantity','record_id':rid})
-    # Drop concepts generated from transient projections when no record uses them.
     used={r.get('concept_id') for r in records.values()};registry.concepts={i:c for i,c in registry.concepts.items() if i in used}
     result=dict(profile='A',paper_id=pid,records=list(records.values()),relationships=list(links.values()),concepts=list(registry.concepts.values()),evidence=evmap,issues=issues,source_graph_digest=digest(graph),ontology_sha256=index.data['sha256'],policy='literature candidates; optional domain alignment; no fabricated specification or output')
     from .material_history import material_history
@@ -168,7 +159,6 @@ def validate(model):
         elif isinstance(value,list):
             for x in value:check_spans(x,owner)
     for r in model['records']:check_spans(r['data'],r['id'])
-    # Process chronology separate from material identity (same physical sample can recur).
     adjacency={i:set() for i in nodes}
     for e in model['relationships']:
         if e['type']=='PRECEDES' and e['source'] in nodes and e['target'] in nodes:adjacency[e['source']].add(e['target'])
@@ -183,7 +173,6 @@ def validate(model):
             indegree[j]-=1
             if not indegree[j]:queue.append(j)
     if count!=len(nodes):warnings.append({'reason':'candidate_process_order_cycle'})
-    # Strict integrity, flexible completeness: report invalid endpoints and references.
     concepts={c['id'] for c in model['concepts']}
     for r in nodes.values():
         if r.get('concept_id') and r['concept_id'] not in concepts:errors.append('unknown concept: '+r['id'])

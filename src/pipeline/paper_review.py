@@ -1,4 +1,4 @@
-"""Build one offline Claude audit request from reviewed paper evidence."""
+"""Build one offline Claude review request from a paper's reviewed evidence."""
 import json
 import math
 
@@ -69,7 +69,7 @@ def paper_review(model, structure, selection, packets, budget=0.50, output_cap=5
                 mode="offline estimate",input_usd_per_million=2,output_usd_per_million=10)
 
 def branch_reviews(paper_plan, output_cap=5000):
-    """Build one request per paragraph with unresolved transport observations."""
+    """One request per paragraph that has unresolved transport measurements."""
     request = paper_plan["request"]
     paper = json.loads(request["messages"][0]["content"])
     groups = {}

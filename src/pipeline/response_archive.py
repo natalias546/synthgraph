@@ -1,9 +1,7 @@
-"""Readable, per-paper archives of individual LLM responses.
+"""Readable per-paper archive of model responses.
 
-These are independent of the content-addressed request cache. Files include the
-validated output and, for new API calls, the raw response text. No credentials are
-stored. The exact request digest prevents accidentally replaying a response for a
-changed prompt, schema, model or max_tokens setting.
+Separate from the request cache. Stores the validated output and the raw response for new calls,
+but never credentials. The request hash stops us replaying a response for a changed prompt.
 """
 from __future__ import annotations
 
@@ -17,13 +15,13 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def _safe_name(value: str, *, max_length: int = 100) -> str:
-    """Make filenames safe even if a caller supplies a document path as paper_id."""
+    """Make the filename safe even if paper_id is a path."""
     name = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value)).strip("._")[:max_length]
     return name or "unnamed"
 
 
 def archive_path(root: Path, *, paper_id: str, label: str, request_sha256: str) -> Path:
-    """Stable filename: data/llm_responses/<paper>/<label>__<digest>.json."""
+    """Filename: data/llm_responses/<paper>/<label>__<digest>.json."""
     if not _SHA256.fullmatch(request_sha256):
         raise ValueError("request_sha256 must be a 64-character lowercase SHA-256 digest")
     return (Path(root) / _safe_name(paper_id) /
@@ -31,11 +29,9 @@ def archive_path(root: Path, *, paper_id: str, label: str, request_sha256: str) 
 
 
 def save_llm_response(root: Path, record: dict) -> Path:
-    """Save one complete LLM cache record in the readable per-paper archive.
+    """Save one response record to the archive.
 
-    Existing archive entries are treated as immutable: an identical record is
-    safe to save again, but a changed record for the same exact request is not
-    silently overwritten. This function is local-only and never invokes an API.
+    Existing entries aren't overwritten if they changed. Local only.
     """
     for field in ("paper_id", "label", "request_sha256", "data"):
         if field not in record:
@@ -51,7 +47,7 @@ def save_llm_response(root: Path, record: dict) -> Path:
 
 
 def load_llm_response(root: Path, *, paper_id: str, label: str, request_sha256: str) -> dict | None:
-    """Return a response only for the exact original request, or None."""
+    """Return a response only for the exact same request, otherwise None."""
     path = archive_path(root, paper_id=paper_id, label=label,
                         request_sha256=request_sha256)
     if not path.exists():
@@ -65,10 +61,9 @@ def load_llm_response(root: Path, *, paper_id: str, label: str, request_sha256: 
 
 
 def archive_cached_responses(cache_dir: Path, response_dir: Path) -> dict:
-    """Backfill existing data/cache/responses/*.json without API calls.
+    """Copy existing cached responses into the archive. No API calls.
 
-    Older cache records lack raw_response_text because it was not recorded at
-    the time; their validated structured data can still be archived/replayed.
+    Older records don't have the raw text, but their structured data can still be used.
     """
     response_cache = Path(cache_dir) / "responses"
     counts = {"archived": 0, "already_present": 0, "skipped": 0,
@@ -90,7 +85,7 @@ def archive_cached_responses(cache_dir: Path, response_dir: Path) -> dict:
 
 def partial_archive_path(root: Path, *, paper_id: str, label: str,
                          request_sha256: str, response_id: str) -> Path:
-    """One immutable record per truncated *attempt*, never in the replay cache."""
+    """One record per cut-off attempt, kept out of the replay cache."""
     if not _SHA256.fullmatch(request_sha256):
         raise ValueError("request_sha256 must be a 64-character lowercase SHA-256 digest")
     return (Path(root) / _safe_name(paper_id) / "partials" /
@@ -98,10 +93,9 @@ def partial_archive_path(root: Path, *, paper_id: str, label: str,
 
 
 def save_partial_llm_response(root: Path, record: dict) -> Path:
-    """Preserve charged output, provider usage and request identity on max_tokens.
+    """Save the output and usage we paid for when a response gets cut off.
 
-    Partial responses intentionally have no ``data`` and cannot satisfy cache
-    lookups. A second attempt gets a different provider response_id and file.
+    These have no data and can't be used as cache hits.
     """
     for field in ("paper_id", "label", "request_sha256", "response_id",
                   "raw_response_text", "usage", "stop_reason"):
@@ -124,10 +118,7 @@ def save_partial_llm_response(root: Path, record: dict) -> Path:
 
 def find_partial_llm_response(root: Path, *, paper_id: str, label: str,
                               request_sha256: str) -> Path | None:
-    """Find a prior truncated attempt for this *exact* request fingerprint.
-
-    The file is an audit breadcrumb, never treated as validated model output.
-    """
+    """Find an earlier cut-off attempt for this exact request. Just a record, not usable output."""
     if not _SHA256.fullmatch(request_sha256):
         raise ValueError("request_sha256 must be a 64-character lowercase SHA-256 digest")
     folder = Path(root) / _safe_name(paper_id) / "partials"

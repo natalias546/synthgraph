@@ -1,13 +1,11 @@
-"""Map explicit process clauses and apparatus settings to a paper-scoped graph."""
+"""Map process clauses and equipment settings into the paper's graph."""
 import json
 import re
 from .paper_inspection import digest
 
-# Accept Docling's degree glyph on either side of C; retain the original match.
 DEG = r"(?:\^\{[°◦o]\}|[°◦])"
 CELSIUS = rf"(?:{DEG}\s*C|C\s*{DEG}|°C)"
 TEMP = rf"(?P<value>-?\d+(?:\.\d+)?)\s*(?P<unit>{CELSIUS}|K)\b"
-# A closing brace after C is also a valid unit boundary.
 TEMP = TEMP.removesuffix(r"\b") + r"(?![A-Za-z])"
 TEMP_RE = re.compile(TEMP)
 RATE = re.compile(TEMP+r"\s*/\s*(?P<time>hours?|hrs?|h|min(?:utes?)?|s)\b",re.I)
@@ -18,7 +16,7 @@ COMPONENT = re.compile(r"\b(?P<owner>(?:hot|cold) (?:end|zone)|(?:water |gas )?f
 
 
 def map_stages(package, evidence):
-    """Augment a full snapshot using ordered, selected primary evidence rows."""
+    """Add to a full snapshot using the selected main evidence, in order."""
     nodes={n["id"]:n for n in package["nodes"]}
     edges={e["id"]:e for e in package["edges"]}
     paper=package["paper_id"]

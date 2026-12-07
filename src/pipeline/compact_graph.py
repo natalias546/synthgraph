@@ -1,4 +1,4 @@
-"""Compact process inputs and formula-derived ontology element links."""
+"""Shortcuts for process inputs and formula-to-element links."""
 from collections import defaultdict
 from decimal import Decimal
 import json

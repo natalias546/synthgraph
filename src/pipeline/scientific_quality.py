@@ -1,8 +1,7 @@
-"""General scientific-role and publication-quality checks.
+"""General checks on scientific roles and whether things are ready to publish.
 
-These guards are deliberately conservative: a scientifically plausible OWL edge
-is not a license to publish an unsupported composition or measurement claim.
-Every rejected assertion remains reviewable as a candidate.
+These are strict on purpose: fitting the ontology isn't enough to publish an unsupported claim.
+Anything rejected stays available as a candidate.
 """
 from __future__ import annotations
 import re
@@ -38,7 +37,6 @@ def scientific_assertion_issues(statement: dict, entities: dict) -> list[str]:
         if not role and raw.get('value') is not None:
             issues.append('measurement_result_role_not_verified')
     if kind == 'measurement_event':
-        # No measured numerical result is asserted by a condition-only event.
         if raw.get('measurement_result') is not None:
             issues.append('event_result_requires_separate_measurement_validation')
     if sem == 'composed_of' or kind == 'sample':
@@ -60,7 +58,6 @@ def scientific_assertion_issues(statement: dict, entities: dict) -> list[str]:
             issues.append('commercial_consumable_cannot_be_a_specimen_by_proximity')
         if source_context(source) == 'cited_or_prior_work':
             issues.append('specimen_composition_attributed_to_prior_work')
-    # A mapped predicate cannot override the unresolved lexical/role diagnostics.
     if (statement.get('relation_parsing') or {}).get('parsing_status') in ('no_relation_cue', 'ambiguous_relation_cue') and \
        kind == 'source_claim':
         issues.append('scientific_relation_not_independently_parsed')
@@ -68,10 +65,7 @@ def scientific_assertion_issues(statement: dict, entities: dict) -> list[str]:
 
 
 def normalize_display(statement: dict) -> dict:
-    """Deterministically enrich a readable title with *recorded* qualifiers.
-
-    Never infer a condition that was not carried by the extraction record.
-    """
+    """Add the recorded qualifiers to a readable title. Never add a condition that wasn't recorded."""
     s = statement
     raw = s.get('source_record') or {}
     kind = s.get('kind')
@@ -135,10 +129,9 @@ def normalize_display(statement: dict) -> dict:
 
 
 def deduplicate_safe_statements(statements: list[dict]) -> list[dict]:
-    """Merge only same typed entities, predicate, value and epistemic scope.
+    """Only merge statements with the same entities, relation, value and scope.
 
-    Distinct specimens, temperatures, treatments, origins, and opposing claims
-    MUST remain distinct. Merged statements carry all source sentences.
+    Different samples, temperatures, treatments, sources and opposite claims stay separate. Merged ones keep all their sentences.
     """
     result, seen = [], {}
     for statement in statements:

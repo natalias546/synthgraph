@@ -1,8 +1,7 @@
-"""Source-scoped claim modality, citations, layout anchors and ambiguity proposals.
+"""Claim certainty, citations, layout anchors and ambiguity proposals, all tied to the source.
 
-Author certainty != extraction certainty != source provenance. Claims represent
-what an author stated, not independent proof that a physical proposition is true.
-No model is invoked, and no unverified language interpretation becomes fact.
+How sure the author is, how sure the extraction is and where it came from are three different things.
+Claims are what the author said, not proof. No model calls.
 """
 from __future__ import annotations
 
@@ -73,12 +72,10 @@ def claim_semantics(sentence,source_role=None):
 
 
 def _references(structure):
-    """Read real bibliography typography, including multiple references/paragraph.
+    """Parse the reference list, including blocks with several references.
 
-    PDF text extraction frequently combines numbered references in one block
-    or splits a reference across blocks. The separator must look like a
-    reference number FOLLOWED BY author typography; arbitrary years, page
-    ranges and issue numbers are not interpreted as reference IDs.
+    PDF text often merges or splits references, so a separator has to be a number followed by author-style
+    text. Years and page ranges aren't treated as reference numbers.
     """
     source=[p for p in structure.get('paragraphs',[])
             if p.get('kind')=='reference' or p.get('role')=='references']
@@ -98,7 +95,7 @@ def _references(structure):
 
 
 def source_objects(structure):
-    """Preserve separated captions with explicit figure/table-number anchoring."""
+    """Keep captions that got split off, linked by figure/table number."""
     objects={};links=[];index={}
     for kind in ('figures','tables'):
         typ='figure' if kind=='figures' else 'table'
@@ -145,7 +142,7 @@ def source_objects(structure):
 
 
 def ambiguity_reasons(evidence_row,graph,source_index=None):
-    """Transparent proposal-routing cues, never a numeric pseudo-confidence."""
+    """Simple routing cues; no fake confidence numbers."""
     sentence=evidence_row.get('sentence','')
     reasons=[]
     if _FRAG.search(sentence) or evidence_row.get('source_kind') in ('caption','list_item','footnote'):
@@ -161,10 +158,9 @@ def ambiguity_reasons(evidence_row,graph,source_index=None):
 
 
 def augment_native_graph(graph,structure):
-    """Add native qualified claims and source objects to the ONE graph.
+    """Add qualified claims and source objects to the graph.
 
-    All direct scientific edges still need independent structural verification.
-    Citation/claim edges certify authorship and textual reference only.
+    Scientific edges still need their own checks. Citation edges only record who said what.
     """
     out=deepcopy(graph);pid=out['paper_id'];evidence={e['id']:e for e in out['evidence']}
     nodes={n['id']:n for n in out['nodes']};edges={e['id']:e for e in out['relationships']}
@@ -175,7 +171,6 @@ def augment_native_graph(graph,structure):
     for obj in objects.values():
         src_ids=para_eids.get(obj.get('paragraph_id'),[])
         if not src_ids and obj.get('caption'):
-            # Source object can remain a local audit record without forged evidence IDs.
             continue
         nodes[obj['id']]=_node(obj['id'],'SourceObject',obj['label'],src_ids,
                 {k:v for k,v in obj.items() if k not in ('id','label')},'source_structure')
@@ -190,7 +185,6 @@ def augment_native_graph(graph,structure):
         sentence=row['sentence'];kind=row.get('source_kind');role=row.get('section_role')
         if kind in ('bibliographic_entry','reference') or role in ('references','acknowledgements','author_info','front_matter'):
             continue
-        # Keep non-scientific text locally; do not force it into a claim.
         if not (_RESULT.search(sentence) or _HEDGE.search(sentence) or _CONDITIONAL.search(sentence)
                 or _STRONG.search(sentence) or _NEG.search(sentence) or _COMPARE.search(sentence)
                 or _CITES.search(sentence) or kind in ('caption','list_item','footnote')):
@@ -211,8 +205,6 @@ def augment_native_graph(graph,structure):
                                 {'page':row.get('page'),'paragraph_id':row.get('paragraph_id')})
         edge=_edge(cid,'SUPPORTED_BY',evid_id,[eid],'provenance_record','source_text')
         edges[edge['id']]=edge
-        # A scientific edge may be associated with a claim even if its scientific
-        # mapping remains blocked: preserve source interpretation separately.
         for edge in edges.values():
             if edge['type'] in ('SUPPORTED_BY','FROM_PUBLICATION','CAPTION_OF'):
                 continue
@@ -229,7 +221,6 @@ def augment_native_graph(graph,structure):
             citation_edge=_edge(cid,'CITES',citeid,[eid],'literal_numbered_citation','source_text')
             edges[citation_edge['id']]=citation_edge
         for m in _SOURCE_REF.finditer(sentence):
-            # Match source objects by reference number, not physical proximity.
             pre=sentence[max(0,m.start()-8):m.start()+8].lower()
             typ='table' if 'tab' in m.group().lower() else 'figure'
             oid=index.get((typ,m.group(1).casefold()))
@@ -238,14 +229,10 @@ def augment_native_graph(graph,structure):
                 edges[link['id']]=link
         if kind=='caption':
             ref=row.get('caption_of')
-            # Paragraph source mapping is sufficient even when the caption text
-            # has been split into a separate semantic evidence record.
             cobj=_key('SRC_','caption',row['paragraph_id'])
             if cobj in nodes:
                 link=_edge(cid,'DESCRIBES',cobj,[eid],'literal_caption_paragraph','source_structure')
                 edges[link['id']]=link
-    # A paper containing only qualified discussion still has attributable
-    # evidence and a source Publication node; it does not require a measurement.
     active_eids={e for edge in edges.values() for e in edge.get('evidence_ids',[])}
     pubid=_key('PUB_',pid)
     if active_eids and pubid not in nodes:
@@ -265,8 +252,6 @@ def augment_native_graph(graph,structure):
         ed=_edge(cited,'CITED_WORK',priorid,nodes[cited]['evidence_ids'],
                  'literal_numbered_citation_bibliography','source_text')
         edges[ed['id']]=ed
-    # ABOUT is deliberately restricted to one unique, directly evidenced
-    # scientific node. Multiple possible subjects remain LLM review packets.
     for claim in [n for n in nodes.values() if n['type']=='ScientificClaim']:
         eid=claim['evidence_ids'][0]
         same=[n for n in nodes.values() if n['type'] in ('Observation','Measurement','Process')

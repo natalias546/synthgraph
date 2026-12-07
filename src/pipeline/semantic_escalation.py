@@ -1,7 +1,6 @@
-"""Explicitly opt-in, budgeted second-stage contextual clarification.
+"""Optional, budget-capped second round of context questions.
 
-Not an ontology label assignment mechanism: all model output is source-language
-interpretation and must pass local reconciliation and OWL resolution.
+This doesn't assign ontology labels. The model answers in plain words and still has to pass the usual checks.
 """
 from __future__ import annotations
 
@@ -27,8 +26,6 @@ def plan_semantic_escalation(registry: dict, structure: dict, cfg, unresolved_id
         return {'enabled': True, 'questions': [], 'max_usd': 0.0,
                 'reason': 'zero_question_limit', 'will_call': False}
     priority = {'high': 2, 'medium': 1, 'low': 0}
-    # A vague missing OWL class cannot be repaired by fabricating a synonym.
-    # Escalate only source-specific relation/attribution ambiguities.
     issues = [a for a in registry.get('ambiguities', [])
               if a.get('issue_kind') in ('assertion_context','relation_context')
               and a.get('evidence_id') in sources
@@ -47,9 +44,6 @@ def plan_semantic_escalation(registry: dict, structure: dict, cfg, unresolved_id
     if not questions:
         return {'enabled': True, 'questions': [], 'max_usd': 0.0, 'reason': 'no_eligible_questions'}
     document = '\n'.join(f"[{q['evidence_id']}] {q['scientific_text']}" for q in questions)
-    # Stage-2 targeted retrieval: at most five relevant ontology meanings per
-    # source sentence, labels/short definitions only (never IRIs or class IDs).
-    # A model uses these as lexical context, NOT selectable ontology assignments.
     matched_evidence_ids = {q['evidence_id'] for q in questions}
     glossary = []
     visited = set()
@@ -73,13 +67,8 @@ def plan_semantic_escalation(registry: dict, structure: dict, cfg, unresolved_id
                         'reason': q['reason']} for q in questions],
          'related_terminology_not_assignments': glossary},
         ensure_ascii=False, separators=(',',':'))
-    # Budget a pessimistic one input token per UTF-8 byte plus schema overhead.
-    # This is not a guaranteed billing ceiling if provider prices or policies
-    # change, but substantially safer than a 2.5-chars/token average.
     upper_input_tokens = len((document + task + CONTEXT_SYSTEM).encode('utf-8')) + 2048
     budget = max(0.0, float(getattr(cfg, 'semantic_escalation_max_usd', 0.0)))
-    # Conservative *upper bound* for one fresh call, including system prefix and
-    # declared output cap. Assumes no cache discount; no API required to plan.
     price_in, price_out, _ = PRICES[cfg.model]
     cost_upper = (upper_input_tokens*price_in
                   + min(cfg.max_output_tokens, 2000)*price_out)/1e6
@@ -99,8 +88,6 @@ def run_semantic_escalation(llm, registry, structure, cfg, paper_id: str, unreso
                      document=plan['document'], task=plan['task'],
                      schema=EscalationOutput,
                      paper_id=paper_id, max_tokens=min(cfg.max_output_tokens,2000))
-    # Model output is *not* trusted or applied at this boundary. The normal
-    # deterministic reconciliation step validates all evidence/term IDs.
     return {'skipped': False, 'reason': 'model_response_pending_reconciliation',
             'cost_upper_usd': plan['cost_upper_usd'],
             'context_assessments': answer.get('assessments', []),

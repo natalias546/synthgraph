@@ -1,6 +1,6 @@
-"""Optional provisional RDF from source-level plot, equation and fit records.
+"""Optional, tentative RDF from plot, equation and fit records.
 
-This file is NOT the curated/accepted scientific knowledge graph.
+This isn't the curated knowledge graph.
 """
 from __future__ import annotations
 from pathlib import Path
@@ -45,8 +45,6 @@ def write_source_rdf(structure:dict,path:Path,paper_id:str)->int:
                     ('uncertainty_notation','uncertaintyNotation'),('parameter_symbol','fitParameterSymbol'),
                     ('fitted_model_name','fitModelName'),('parameter_definition','fitParameterDefinition'),('unit','quantityUnit')]:
             literal(node,p,f.get(k))
-        # A generic fitting record is not necessarily an HLN result. Only
-        # assert a specific model link when the source explicitly names it.
         model_name = str(f.get('fitted_model_name') or '')
         if __import__('re').search(r'(?:Hikami[ -]?Larkin[ -]?Nagaoka|\bHLN\b)', model_name, __import__('re').I):
             model_instance=iri('model','HikamiLarkinNagaokaModel')
@@ -65,13 +63,9 @@ def write_source_rdf(structure:dict,path:Path,paper_id:str)->int:
             g.add((node,E.hasFitSourceEvidence,evid))
             literal(evid,'sourceEvidenceId',evidence_id)
         for cond in f.get('conditions',[]):literal(node,'definitionContextText',str(cond))
-    # Pre-LLM attribution graph is PROVISIONAL. A citation records attribution,
-    # not independent verification of the referenced paper's scientific claims.
     paper=iri('publication',paper_id)
     g.add((paper,RDF.type,E.ScientificPublicationRecord))
     literal(paper,'sourcePaperId',paper_id)
-    # Resolve explicit figure/table source links only when the printed number
-    # identifies exactly one parsed object in this paper.
     doc_by_label={}
     for fig in structure.get('figures',[]):
         name=(fig.get('label') or '').lower()

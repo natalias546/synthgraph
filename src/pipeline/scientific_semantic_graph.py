@@ -1,10 +1,7 @@
-"""Paper-agnostic evidence graph produced before prose-to-fact rendering.
+"""Builds an evidence graph from the sentences, before anything is turned into facts.
 
-RDF is a representation, not a natural-language parser.  This module provides
-bottom-up linguistic candidates joined with the active OWL profile, preserving
-unresolved meanings as reified candidates.  It makes no ontology mutations and
-no network/model calls.  The same representation is used preflight and after
-algorithmic/hybrid/LLM reconciliation.
+It finds candidate entities, events and roles and lines them up with the ontology. Anything unclear
+stays as a candidate. No ontology changes and no model or network calls.
 """
 from __future__ import annotations
 
@@ -22,8 +19,6 @@ ROLE_GROUP = {"material": "material", "specimen": "sample", "sample": "sample",
               "property": "property", "value": "value", "condition": "condition",
               "fit": "fit_result", "fitting_parameter": "property",
               "observation": "property", "product": "material", "model": "theory_model"}
-# Semantic roles are INTERNAL graph vocabulary, not fictitious OWL predicates.
-# Only a property proven to exist in the active OWL can become a canonical edge.
 _LINK_ROLES = {"has_specimen", "has_process", "uses_method", "has_condition",
                "has_property", "has_measurement", "measures_property", "has_result",
                "has_value", "has_fitted_parameter", "previous_observation",
@@ -82,10 +77,9 @@ def _material_mention(text, material_nodes):
 
 
 def _local_process_verb(sentence):
-    """Optional dependency grammar; conservative general passive fallback.
+    """Optional dependency parsing with a simple passive-voice fallback.
 
-    Verb lemmas are taken from the text, never a lookup table of papers/methods.
-    Passive patterns without a known process hint remain tentative, not accepted.
+    Verbs come from the text itself. Passive sentences without a known process word stay tentative.
     """
     try:
         from .scientific_role_parser import _spacy_parser
@@ -116,11 +110,9 @@ def _local_process_verb(sentence):
 
 def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: dict,
                                     resolver=None, *, allowed_evidence_ids=None, paragraph_report=None) -> dict:
-    """Primary structured graph of source-scoped entities, events and roles.
+    """The main graph of entities, events and roles found in each sentence.
 
-    Unverified graph links are retained *only as candidates*. They do not create
-    an asserted OWL triple. The renderer may derive readable statements from
-    this graph; its IDs also connect to earlier typed source records.
+    Unverified links stay as candidates and never become OWL triples.
     """
     from .ontology_semantic_index import OntologySemanticIndex
     index = OntologySemanticIndex(resolver) if resolver else None
@@ -161,7 +153,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
             return None
         common=set(left["evidence_ids"]) & set(right["evidence_ids"]) & set(eids)
         if not common:
-            # Cross-sentence material/history links are useful but provisional.
             common=set(eids) & (set(left["evidence_ids"]) | set(right["evidence_ids"]))
             if not common: return None
         key="SGE_"+_key(paper_id,left["id"],relation,right["id"],tuple(sorted(common)))
@@ -177,13 +168,10 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
             if mapped:
                 row["ontology_iri"]=mapped["property_iri"]
                 row["ontology_proof"]=mapped["verification"]
-                # OWL compatible is not proof the paper claims this link.
                 row["status"]="mapped_candidate"
         edges[key]=row
         return row
 
-    # OWL record types are presentation-independent: one helper is shared by
-    # all scientific materials, processes, measurements and fitting models.
     L='https://w3id.org/matsci/ontology/literature/'
     X='https://w3id.org/matsci/ontology/extraction/'
     E='https://w3id.org/matsci/ontology/evidence/'
@@ -257,8 +245,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
                                    identity="CONDITION::"+str(record.get("id"))+"::"+str(n),attrs=prm)
                 add_edge(process,"has_condition",condition,[eid],proof="literal_process_parameter")
 
-    # Discover source-supported processes not captured by the original fixed regex.
-    # Only one explicitly mentioned material/specimen can be linked in the clause.
     mentions=list(material_rows.values())+list(sample_rows.values())
     for eid,source in evidence.items():
         sentence=source.get("sentence", "")
@@ -266,8 +252,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
             continue
         verb,basis=_local_process_verb(sentence)
         if not verb:continue
-        # If no process-lexeme is present, a passive grammar by itself is not
-        # enough to claim an experiment, except in explicitly Methods sections.
         if basis == "generic_passive_cue_unverified" and source.get("section_role") not in ("methods","experimental","synthesis"):
             continue
         subject_candidates=_material_mention(sentence,mentions)
@@ -286,8 +270,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
             if len(phrase)<=90:
                 method=add_node("method",phrase,[eid])
                 add_edge(process,"uses_method",method,[eid],proof="explicit_using_phrase")
-        # Parse arbitrary numeric processing conditions from the same clause;
-        # numbers must be introduced as settings, not research outcomes.
         for qidx,m in enumerate(_VALUE.finditer(sentence)):
             text=m.group(0).strip()
             context=sentence[max(0,m.start()-20):m.start()].lower()
@@ -342,9 +324,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
                           identity="MCOND::"+str(record.get("id"))+"::"+str(n),attrs=condition,class_iri=L+'ExperimentalConditionRecord')
             add_edge(measurement,"has_condition",node,c_eids,proof="literal_measured_setting")
 
-    # Generic measurement/result clauses: cover unseen properties without a
-    # fixed vocabulary such as band gap, magnetization or critical temperature.
-    # Grammar must bind the property to its number in the same source sentence.
     from .numeric_value import NUMBER
     from .result_clauses import UNIT
     measure_rx=re.compile(
@@ -358,15 +337,10 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
     for eid,source in evidence.items():
         sentence=source.get("sentence","")
         matches=list(measure_rx.finditer(sentence))
-        # Only one unambiguous locally stated measurement clause is accepted.
         if len(matches)==1:
             m=matches[0]
             prop_label=m.group('property').strip()
-            # Remove only discourse-level lead-in, not scientific adjectives.
             prop_label=re.sub(r'^(?:the|for|in|and|then|thus|finally|additionally)\s+', '',prop_label,flags=re.I).strip()
-            # A measured-property noun phrase may be followed by 'of [material]'.
-            # Remove that tail ONLY when it is an explicit, uniquely matched
-            # material in this same evidence sentence.
             mentioned=_material_mention(sentence,material_rows.values())
             if len(mentioned)==1:
                 tail=' of '+mentioned[0]['label']
@@ -396,7 +370,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
                     for using in _USING.finditer(sentence):
                         method=add_node('method',using.group(1).strip(),[eid])
                         add_edge(event,'uses_method',method,[eid],proof='explicit_using_phrase')
-        # Temporal change is an observation, not a causal proof of the process.
         changes=list(trend_rx.finditer(sentence))
         if len(changes)==1:
             match=changes[0]
@@ -444,8 +417,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
                                  class_iri=L+'ExperimentalConditionRecord')
                     add_edge(fit_node,"has_condition",con,ceids,proof="literal_fit_condition")
 
-    # Provenance-aware previous observations: do not create a previous value
-    # simply because the paper mentions earlier literature.
     for claim in structure.get("source_assertions",[]):
         clause=str(claim.get("clause") or "")
         eids=[x for x in claim.get("evidence_ids",[]) if x in evidence]
@@ -456,9 +427,6 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
             diags.append({"evidence_ids":eids,"reason":"previous_observation_source_only_no_verified_comparison",
                           "observation_id":observation["id"]})
 
-    # Previous observations require a *specific* shared property and material
-    # mentioned in both source spans. This is source attribution, not proof of
-    # scientific causation or independent verification of cited literature.
     observed=[n for n in nodes.values() if n['role'] in ('observation','measurement')
               and not n.get('attributes',{}).get('unverified_external_truth')]
     previous=[n for n in nodes.values() if n['role']=='observation'
@@ -499,11 +467,9 @@ def build_scientific_semantic_graph(paper_id: str, structure: dict, registry: di
 
 def merge_unified_semantic_graph(store:dict, *, structure:dict|None=None,
                                  registry:dict|None=None, resolver=None) -> dict:
-    """Preserve one semantic graph and absorb verified typed records and updates.
+    """Keep one semantic graph and merge verified records and updates into it.
 
-    The statement store remains an audit/compatibility view; the semantic graph
-    owns graph identities, while each statement holds a reference to its graph
-    projections.  Merging an LLM amendment never erases preflight provenance.
+    The statement store is just an audit view. Model updates never erase where things came from.
     """
     sg=deepcopy(store.get("semantic_graph") or {})
     if not sg and structure is not None and registry is not None:
@@ -511,7 +477,6 @@ def merge_unified_semantic_graph(store:dict, *, structure:dict|None=None,
     if not sg:return store
     ns={row["id"]:row for row in sg["nodes"]}
     es={row["id"]:row for row in sg["edges"]}
-    # Source RDF typed identities are retained exactly, not re-minted.
     for entity in store.get("entities",[]):
         iri=entity.get("record_class_iri")
         if not iri:continue
@@ -534,8 +499,6 @@ def merge_unified_semantic_graph(store:dict, *, structure:dict|None=None,
                 (st.get("subject") or {}).get("id") in (e["subject_id"],e["object_id"]) or
                 (st.get("object") or {}).get("id") in (e["subject_id"],e["object_id"])):
                 ids.append(e["id"])
-        # Reconcile EVERY extraction route, including post-LLM lexical edits.
-        # Claims without supported entity IDs become lexical CANDIDATES only.
         subj=st.get('subject') or {}; obj=st.get('object') or {}
         rel=(st.get('predicate') or {}).get('semantic_relation')
         sid,oid=subj.get('id'),obj.get('id')
@@ -543,8 +506,6 @@ def merge_unified_semantic_graph(store:dict, *, structure:dict|None=None,
             for side,identifier in ((subj,sid),(obj,oid)):
                 label=str(side.get('label') or '')
                 if identifier and identifier not in ns and label:
-                    # This can occur in legacy Pass3 records. A missing typed
-                    # entity is a candidate, not automatically a resolved one.
                     ns[identifier]={"id":identifier,"role":side.get('kind') or 'lexical_candidate',
                                     "label":label,"evidence_ids":sorted(ev),
                                     "ontology_class_iri":None,"attributes":{},
@@ -600,7 +561,7 @@ def merge_unified_semantic_graph(store:dict, *, structure:dict|None=None,
 
 
 def write_semantic_graph_rdf(sg:dict, path:Path, *, canonical_only=False)->int:
-    """RDF candidate assertions are reified; only validated links are direct."""
+    """Candidate assertions are reified in RDF; only validated links are direct."""
     from rdflib import Graph, Namespace, Literal, URIRef
     from rdflib.namespace import RDF, RDFS, PROV
     g=Graph();base=Namespace("https://w3id.org/matsci/instances/semantic/")
@@ -639,7 +600,7 @@ def write_semantic_graph_rdf(sg:dict, path:Path, *, canonical_only=False)->int:
 
 
 def render_semantic_statements(sg:dict, evidence_index:dict|None=None)->list[dict]:
-    """Human-readable VIEW of the graph; not a second authoritative fact set."""
+    """Readable view of the graph. Not a second source of truth."""
     evidence_index=evidence_index or {}
     by_id={n['id']:n for n in sg.get('nodes',[])}
     rows=[]
@@ -662,10 +623,9 @@ def render_semantic_statements(sg:dict, evidence_index:dict|None=None)->list[dic
 
 
 def graph_alignment_diagnostics(sg:dict)->dict:
-    """Separate absent/unaligned OWL predicates from grammar and endpoint errors.
+    """Separate missing ontology relations from grammar and endpoint errors.
 
-    Missing matches are *suggestions for ontology inventory*, NOT a proof
-    that the canonical ontology needs a new property.
+    Missing matches are suggestions, not proof the ontology needs a new property.
     """
     by_id={n['id']:n for n in sg.get('nodes',[])}
     groups=defaultdict(lambda:{'occurrences':0,'source_ids':set(),'endpoint_types':set()})

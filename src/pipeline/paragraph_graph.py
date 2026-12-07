@@ -1,4 +1,4 @@
-"""Graph projection of paragraph records. Candidate-only cross-sentence edges."""
+"""Graph view of paragraph records. Edges across sentences are only candidates."""
 from .scientific_event_frames import stable_id
 
 
@@ -44,12 +44,11 @@ def project(report, material_nodes, *, extended=True):
                     if p.get('entity_id') in nodes and o['entity_id'] in nodes and p['entity_id']!=o['entity_id']:
                         edge(o['entity_id'],'derived_from',p['entity_id'],[t,o['span'],p['mention'],p.get('antecedent')])
     diags.extend(report['diagnostics'])
-    # Unresolved frames cannot become publishable solely through provenance.
     return {'nodes':list(nodes.values()),'edges':edges,'diagnostics':diags}
 
 
 def verify_explicit_edge(edge, nodes, evidence):
-    """Independently recheck two narrow local patterns; no contextual promotion."""
+    """Recheck two narrow patterns. No promotion from context."""
     import re
     from .scientific_formula import find_formula_mentions
     attrs=edge.get('attributes') or {}; spans=attrs.get('evidence_bundle') or []
@@ -75,8 +74,6 @@ def verify_explicit_edge(edge, nodes, evidence):
         p=parts[0];m=p.get('mention') or {}; origin=(src.get('attributes') or {}).get('mention') or {}
         if p.get('entity_id')!=src['id'] or p.get('antecedent') or m!=origin or m.get('evidence_id')!=eid:return False
         if not trigger.get('start') or m['end']>trigger['start']:return False
-        # Permit a short passive auxiliary, optionally preceded by an explicit
-        # composition after the specimen noun; no intervening competing noun.
         between=text[m['end']:trigger['start']]
         if re.fullmatch(r'\s+(?:was|were|is|are)\s+(?:(?:\w+ly|first|then)\s+){0,2}',between,re.I):return True
         return False

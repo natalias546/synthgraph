@@ -1,12 +1,9 @@
-"""Load the v11 materials-science ontology profile and create the Neo4j class schema.
+"""Load the ontology and set up the Neo4j class schema.
 
-Protégé stays the source of truth. This module reads classes, labels, definitions,
-synonyms, the subclass hierarchy and object properties (rdflib, with an owlready2
-fallback for formats rdflib cannot read, e.g. OWL/XML), then uses
-ontology/slice_manifest.json to decide which subtrees the LLM may use for each kind
-of entity and which relations it may return. The allowed class labels become `enum`s in the
-structured-output schema, so the model cannot invent class names; anything that
-does not fit is returned as OTHER with a proposed class (an ontology-gap signal).
+Protégé is still where the ontology gets edited. This reads classes, labels, definitions, synonyms,
+the class tree and properties, then uses ontology/slice_manifest.json to decide which classes and
+relations the extractor is allowed to use. Anything that doesn't fit comes back as OTHER, which
+points to a gap in the ontology.
 """
 from __future__ import annotations
 
@@ -21,7 +18,7 @@ from pathlib import Path
 OTHER = "OTHER"
 
 _DEF_PROPS = (
-    "http://purl.obolibrary.org/obo/IAO_0000115",      # IAO definition (BFO/OBO style)
+    "http://purl.obolibrary.org/obo/IAO_0000115",
     "http://www.w3.org/2004/02/skos/core#definition",
     "http://www.w3.org/2000/01/rdf-schema#comment",
 )
@@ -29,7 +26,7 @@ _SYN_PROPS = (
     "http://www.geneontology.org/formats/oboInOwl#hasExactSynonym",
     "http://www.geneontology.org/formats/oboInOwl#hasRelatedSynonym",
     "http://www.w3.org/2004/02/skos/core#altLabel",
-    "http://purl.obolibrary.org/obo/IAO_0000118",      # IAO alternative term
+    "http://purl.obolibrary.org/obo/IAO_0000118",
 )
 
 
@@ -55,11 +52,9 @@ def _is_legacy_label(label: str) -> bool:
 
 
 def _read_rdfxml_vocabulary(path: Path):
-    """Read only named class/property declarations from a very large RDF/XML OWL file.
+    """Read just the class and property declarations from a huge RDF/XML file.
 
-    Avoid retaining hundreds of thousands of Materials Project/chemistry individuals in
-    rdflib. This is a vocabulary profile loader, not a lossless OWL reasoner. It retains
-    named type, label, definition, synonyms, subclass, domain/range and deprecation.
+    This skips the hundreds of thousands of individuals so memory stays reasonable. It's not a reasoner.
     """
     import xml.etree.ElementTree as ET
     import rdflib
@@ -86,7 +81,6 @@ def _read_rdfxml_vocabulary(path: Path):
             uri = elem.get(ns + "about")
             if uri:
                 typ = []
-                # rdf:Description, owl:Class etc are all valid RDF/XML descriptions.
                 if elem.tag != ns + "Description":
                     typ.append(elem.tag.strip("{}").replace("}", ""))
                 typ.extend(c.get(ns + "resource") for c in elem if c.tag == ns + "type")
@@ -109,7 +103,7 @@ def _read_rdfxml_vocabulary(path: Path):
                             continue
                         g.add((subject, pred, obj))
             if root is not None:
-                root.clear()  # free processed descriptions and all nested individuals
+                root.clear()
         depth -= 1
     return g
 
@@ -128,7 +122,7 @@ class OntClass:
 class OntProperty:
     iri: str
     label: str
-    kind: str  # object | data
+    kind: str
     domain: list[str] = field(default_factory=list)
     range: list[str] = field(default_factory=list)
     definition: str | None = None
@@ -163,7 +157,7 @@ class Ontology:
                 g = None
         if g is None:
             g = self._load_with_owlready2()
-        self.graph = g  # RDF/XML path contains only schema vocabulary; not individual data
+        self.graph = g
 
         def label_of(s):
             lab = _pick_literal(g.objects(s, RDFS.label)) or _pick_literal(g.objects(s, SKOS.prefLabel))
@@ -221,7 +215,7 @@ class Ontology:
             hits.sort()
 
     def _load_with_owlready2(self):
-        """Fallback for OWL/XML and other formats rdflib can't parse (owlready2 -> rdflib view)."""
+        """Fallback for formats rdflib can't read (uses owlready2)."""
         try:
             import owlready2
         except ImportError as exc:
@@ -237,7 +231,6 @@ class Ontology:
         self.loaded_with = "owlready2"
         return world.as_rdflib_graph()
 
-    # ---- lookups -------------------------------------------------------------
     def find_class(self, ref: str, include_deprecated: bool = False) -> str | None:
         if ref in self.classes:
             return ref if (include_deprecated or not self.classes[ref].deprecated) else None
@@ -283,8 +276,7 @@ class Ontology:
 
     def tree_text(self, root_ref: str | None = None, max_depth: int = 8,
                   include_deprecated: bool = False) -> str:
-        """Indented class tree, like Protégé's class hierarchy view. Deprecated classes (never used
-        by the pipeline) are hidden unless include_deprecated=True."""
+        """Print the class tree like Protégé does. Deprecated classes are hidden by default."""
         roots = [self.find_class(root_ref)] if root_ref else [
             c.iri for c in self.classes.values() if not any(p in self.classes for p in c.parents)]
         lines = []
@@ -306,7 +298,7 @@ class EntityGroup:
     name: str
     description: str
     class_iris: list[str]
-    labels: list[str]               # enum values offered to the model (unique)
+    labels: list[str]
     label_to_iri: dict[str, str]
     missing_roots: list[str]
 
@@ -317,12 +309,12 @@ class RelationSpec:
     definition: str
     subject_groups: list[str]
     object_groups: list[str]
-    ontology_iri: str | None        # None = not in the ontology yet (ontology gap)
-    pass_name: str                  # which extraction pass may return it
+    ontology_iri: str | None
+    pass_name: str
 
 
 class Profile:
-    """The slice manifest: which ontology subtrees each extraction pass may use."""
+    """The slice manifest: which parts of the ontology each pass can use."""
 
     def __init__(self, ontology: Ontology, manifest_path: Path):
         self.ontology = ontology
@@ -391,7 +383,7 @@ class Profile:
         return self.groups[group].label_to_iri.get(label)
 
     def class_glossary(self, group: str, max_def_chars: int = 160) -> str:
-        """Labels with short definitions, for the prompt."""
+        """Labels and short definitions for the prompt."""
         g = self.groups[group]
         lines = []
         for lab in g.labels:
@@ -422,15 +414,12 @@ class Profile:
         }
 
 
-# ---------------------------------------------------------------------------
-# Locating the ontology file
-# ---------------------------------------------------------------------------
 STARTER = "starter_matsci_ontology.ttl"
 
 
 def resolve_ontology_file(ontology_dir: Path, manifest_path: Path | None = None) -> tuple[Path, list[str]]:
-    """Pick the ontology file: ONTOLOGY_FILE env var > slice_manifest.json 'ontology_file' >
-    first other .owl/.rdf/.ttl in ontology/ > the starter ontology. Returns (path, notes)."""
+    """Pick the ontology file: ONTOLOGY_FILE env var, then slice_manifest.json, then the first .owl in ontology/.
+    """
     ontology_dir = Path(ontology_dir)
     notes = []
     wanted = os.getenv("ONTOLOGY_FILE")
@@ -454,15 +443,8 @@ def resolve_ontology_file(ontology_dir: Path, manifest_path: Path | None = None)
     raise FileNotFoundError(f"No ontology file in {ontology_dir}")
 
 
-# ---------------------------------------------------------------------------
-# Neo4j schema
-# ---------------------------------------------------------------------------
 def create_neo4j_schema(ontology: Ontology, driver, database: str | None = None, batch: int = 1000) -> dict:
-    """Constraints/indexes for the KG, plus the class hierarchy as (:OntologyClass)-[:SUBCLASS_OF]->().
-
-    All pipeline nodes carry the label KGNode and a unique `kg_key`; ontology classes use
-    their IRI as kg_key, so extracted instances link to them with INSTANCE_OF.
-    """
+    """Create constraints and indexes, and load the class tree as OntologyClass nodes."""
     rows = [{"key": c.iri, "props": {"kg_key": c.iri, "id": c.iri, "name": c.label, "definition": c.definition,
                                      "synonyms": c.synonyms, "deprecated": c.deprecated}} for c in ontology.classes.values()]
     for r in rows:

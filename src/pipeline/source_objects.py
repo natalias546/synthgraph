@@ -1,7 +1,6 @@
-"""Build explicit source-level Equation, Plot and FittingResult descriptions.
+"""Build Equation, Plot and FittingResult records from the source.
 
-No image digitization, graph point inference, or formula-enrichment model calls.
-Axes derived from captions are tagged `caption_inference_unverified`.
+No reading data off images. Axes taken from captions are tagged `caption_inference_unverified`.
 """
 from __future__ import annotations
 import re
@@ -15,8 +14,6 @@ _DEF = re.compile(r"\b(?:where|here|denotes?|represents?|is defined as|refers to
 _FIT = re.compile(r"\b(?:Hikami[ -]Larkin[ -]Nagaoka|HLN)\b",re.I)
 
 
-# Docling picture classification is a weak hint. Preserve the raw picture,
-# while distinguishing an image-only fragment from a supported figure caption.
 _SCIENCE_CAPTION = re.compile(
     r"\b(?:fig(?:ure)?s?\.?\s*\d+|plots?|curves?|spectr(?:um|a)|diffraction|"
     r"microscop(?:y|ic)|SEM|TEM|EDX|EDS|EDAX|XPS|XRD|"
@@ -30,19 +27,13 @@ _DECORATIVE_LABELS = {'logo', 'icon', 'signature', 'qr_code',
 
 
 def _visual_assessment(fig: dict) -> tuple[str, list[str]]:
-    """Conservative source-backed classification; never silently discard crops."""
+    """Classify pictures carefully; never quietly throw away crops."""
     classification = fig.get('classification') or {}
     name = str(classification.get('class') or '').lower().strip()
     caption = (fig.get('caption') or '').strip()
     scientific_caption = bool(_SCIENCE_CAPTION.search(caption))
     reasons = []
     if name in _DECORATIVE_LABELS:
-        # Docling can mistakenly associate a nearby *real figure caption* with
-        # a small publisher logo (e.g. Springer above an unrelated Fig. 6).
-        # A caption is NOT independent evidence that the picture is scientific.
-        # For explicit decorative labels, drop the picture from preflight even
-        # when Docling attached a plausible Fig./SEM/plot caption. Preserve
-        # the pixels and the suspect caption in the audit for manual recovery.
         role = 'decorative_icon' if name == 'icon' else 'decorative_logo'
         if scientific_caption:
             return role, [
@@ -71,8 +62,6 @@ def _visual_role(fig: dict) -> str:
     return _visual_assessment(fig)[0]
 
 
-# Prefer source text (caption or embedded PDF vector text); do not use units
-# from unrelated legend values, tick labels, or speculative image recognition.
 _UNIT_CONTENT = re.compile(
     r"^(?:%|a\.?u\.?|arb\.?\s*(?:units?)?|°|deg(?:rees?)?|"
     r"[pnumkMGTµμ]?\s*(?:K|T|Oe|Hz|eV|V|A|W|Pa|m|s|g|J|F|Ω|ohm|S|"
@@ -85,7 +74,7 @@ _AXIS_TEXT_PAIR = re.compile(
 
 
 def _split_axis_unit(raw: str | None) -> tuple[str | None, str | None]:
-    """Extract explicit axis suffix units: H (T), ρ (μΩ cm), I (a.u.)."""
+    """Pull units from axis labels like H (T), ρ (μΩ cm), I (a.u.)."""
     if not raw:
         return None, None
     text = raw.strip().rstrip('.,;:')
@@ -99,7 +88,7 @@ def _split_axis_unit(raw: str | None) -> tuple[str | None, str | None]:
 
 
 def _pdf_axis_unit_candidates(text: str | None) -> list[dict]:
-    """Only explicit label/unit pairs recovered from PDF vector text."""
+    """Only label/unit pairs found in the PDF's vector text."""
     out = []
     for line in (text or '').splitlines():
         for m in _AXIS_TEXT_PAIR.finditer(line):
@@ -115,8 +104,6 @@ def _apply_axis_unit(axis_label: str | None, pdf_text: str | None,
     label, unit = _split_axis_unit(axis_label)
     if unit:
         return {'label': label, 'unit': unit, 'source': source}
-    # Vector-text matches must refer to the SAME explicit axis label. A mere
-    # unit elsewhere on the figure might be a tick, legend, or other panel.
     if label and pdf_text:
         norm = lambda t: re.sub(r'\s+', '', t).casefold()
         matches = [r for r in _pdf_axis_unit_candidates(pdf_text)
@@ -132,7 +119,6 @@ def _caption_axis(text:str)->tuple[str|None,str|None,str]:
     if match:
         y=match.group('y').strip(' :-\n')
         x=match.group('x').strip(' :-\n')
-        # Avoid copying the entire sentence as an axis.
         y=y.split(' Fig.')[-1]
         y=re.sub(r"^.*?\b(?:Fig\.?\s*\d+[a-z]?)\s*",'',y,flags=re.I)
         x=re.split(r"\s+(?:of|for|in|of synthesized|obtained|at temperatures?)\b", x, maxsplit=1, flags=re.I)[0]
@@ -160,7 +146,6 @@ def enrich_source_objects(structure:dict)->dict:
                     cut=re.search(r'\s+(?:suggests?|implies?|yields?|is\s+found|indicates?|shows?|signifies?|represents?)\b',raw,re.I)
                     if cut: raw=raw[:cut.start()]
                     if len(raw)>5:matches.append((m.start(),m.start()+len(raw),raw))
-            # A missing formula is still an explicit gap, not a guessed equation.
             if not matches and _FORMULA_INTRO.search(text):
                 matches=[(len(text),len(text),'')]
         for n,(a,b,value) in enumerate(matches,1):
@@ -207,8 +192,6 @@ def enrich_source_objects(structure:dict)->dict:
                 panels.append({'panel_label':m.group(1),'source':'caption_inference_unverified'})
         x_axis=_apply_axis_unit(x,fig.get('pdf_picture_text'),origin)
         y_axis=_apply_axis_unit(y,fig.get('pdf_picture_text'),origin)
-        # If the caption has no axes, retain embedded-text pairs as candidates
-        # without asserting x or y orientation (insets/legends are ambiguous).
         pdf_pairs=_pdf_axis_unit_candidates(fig.get('pdf_picture_text'))
         plots.append({'id':'PLOT_'+str(pid),'source_paragraph_id':pid,'page':fig.get('page'),
                       'caption':caption,'title':None,'plot_type':typ,
@@ -219,8 +202,6 @@ def enrich_source_objects(structure:dict)->dict:
                       'panels':panels,'represented_quantity':y,
                       'evidence_ids':by_id.get(pid,{}).get('evidence_ids',[]),
                       'verification_status':'image_not_examined', 'review_status':'not reviewed'})
-    # Pair caption-only fragments with the closest science image on the same page;
-    # this is a suggestion, never verified as a visual match.
     by_position={p['id']:i for i,p in enumerate(paragraphs)}
     for cap in plots:
         if cap['visual_role']!='caption_fragment_not_verified_as_graphic':continue
@@ -231,7 +212,6 @@ def enrich_source_objects(structure:dict)->dict:
             cap['paired_image_paragraph_id']=nearest['source_paragraph_id']
             cap['pairing_status']='nearest_same_page_candidate_unverified'
             nearest.setdefault('caption_candidate_ids',[]).append(cap['source_paragraph_id'])
-    # Table-native fitting parameters: data provenance is a cell, not a made-up sentence.
     fit_records=[]
     for tab in structure.get('tables',[]):
         pid=tab.get('paragraph_id'); p=by_id.get(pid,{})

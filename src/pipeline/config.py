@@ -1,4 +1,4 @@
-"""Pipeline configuration and run manifest."""
+"""Pipeline settings."""
 from __future__ import annotations
 
 import importlib.metadata
@@ -12,73 +12,58 @@ from pathlib import Path
 class Config:
     """Paths follow the repo layout (all relative to the repo root)."""
     project_root: Path
-    papers_dir: Path | None = None             # data/publications/
-    ontology_file: Path | None = None          # resolved from ontology/slice_manifest.json if None
-    profile_file: Path | None = None           # ontology/slice_manifest.json
-    fewshot_file: Path | None = None           # data/fewshot_examples.json
-    outputs_dir: Path | None = None            # data/extractions/<paper_id>/<stage>.json
-    graph_dir: Path | None = None              # data/graph/ (combined export)
-    gold_dir: Path | None = None               # data/gold/
-    cache_dir: Path | None = None              # data/cache/ (Claude responses + prompts)
-    response_dir: Path | None = None           # data/llm_responses/<paper>/<call>__<sha256>.json
-    checksums_file: Path | None = None         # checksums.json
-    resolution_dir: Path | None = None         # data/resolution/ (decision memory + review CSV)
+    papers_dir: Path | None = None
+    ontology_file: Path | None = None
+    profile_file: Path | None = None
+    fewshot_file: Path | None = None
+    outputs_dir: Path | None = None
+    graph_dir: Path | None = None
+    gold_dir: Path | None = None
+    cache_dir: Path | None = None
+    response_dir: Path | None = None
+    checksums_file: Path | None = None
+    resolution_dir: Path | None = None
 
-    # PDF parsing
-    parser: str = "docling"                    # "docling" (layout model) or "pdfplumber" (heuristic fallback)
-    docling: dict = field(default_factory=dict)  # overrides for docling_ingest.DOCLING_DEFAULTS
-    table_vision: str = "fallback"             # Claude reads table crops: "fallback" (only tables Docling
-                                               # couldn't structure), "always", or "never"
-    figure_vision: bool = False                # Claude describes each figure crop (axes, samples; no values)
+    parser: str = "docling"
+    docling: dict = field(default_factory=dict)
+    table_vision: str = "fallback"
+    figure_vision: bool = False
 
-    # Extraction architecture: keep four-pass LLM as a comparison baseline.
-    extraction_mode: str = "algorithmic"         # "four_pass" | "algorithmic"
+    extraction_mode: str = "algorithmic"
 
-    # Algorithmic-first context routing. "broad" preserves legacy v0.9 behavior.
-    context_call_mode: str = "ambiguities_only"  # "ambiguities_only" | "broad"
+    context_call_mode: str = "ambiguities_only"
     max_ambiguity_questions_per_call: int = 12
-    rdf_first_preflight: bool = True            # deterministic statements/RDF before any model call
-    auto_ontology_resolution: bool = True        # two-tier evidence-based matching; no human gate
-    auto_preserve_provisional: bool = True       # keep unresolved facts in candidate projection
-    enable_ontology_gap_llm: bool = False   # explicit opt-in; never changes OWL by itself
+    rdf_first_preflight: bool = True
+    auto_ontology_resolution: bool = True
+    auto_preserve_provisional: bool = True
+    enable_ontology_gap_llm: bool = False
     max_ontology_gaps_per_paper: int = 16
     ontology_gap_batch_size: int = 8
-    preflight_shacl: bool = True                # offline SHACL when pyshacl is installed
+    preflight_shacl: bool = True
 
-    # Claude settings
-    model: str = "claude-sonnet-5-5"           # cheaper bulk option: claude-haiku-5-5; strongest: claude-opus-5-5
+    model: str = "claude-sonnet-5-5"
     max_output_tokens: int = 32000
-    allow_live_calls: bool = False              # False = replay cache only (no charges)
-    use_prompt_caching: bool = True            # cache the system prompt (the ontology glossary; same for all papers)
-    system_cache_ttl: str = "1h"               # "1h" or "5m"; a paper's passes take minutes, so a 5m entry expires
-                                               # before the next paper reaches the same pass
-    auto_split_on_max_tokens: bool = True      # split oversized outputs into smaller requests
-    max_split_attempts: int = 8               # paid calls per source packet, including failed ones
-    max_cost_usd: float | None = None          # stop before any Claude call if the high cost estimate is above this
+    allow_live_calls: bool = False
+    use_prompt_caching: bool = True
+    system_cache_ttl: str = "1h"
+    auto_split_on_max_tokens: bool = True
+    max_split_attempts: int = 8
+    max_cost_usd: float | None = None
 
-    # Optional paid second-stage ambiguity clarification (default: OFF).
-    # Mapping-specific local ontology resolution never requires this stage.
     allow_semantic_escalation: bool = False
     semantic_escalation_max_usd: float = 0.25
     semantic_escalation_max_questions: int = 3
 
-    # Pre-LLM human review (src/pipeline/pre_llm_review.py)
-    pre_llm_review: bool = True                # False: Claude reads the full paper and every table/figure crop
-                                               # (subject to table_vision/figure_vision). True: Claude reads only
-                                               # eligible source sentences by default (manual exclusions honored); vision crops require opt-in.
+    pre_llm_review: bool = True
 
-    # Text handling
-    max_chars_per_call: int = 15_000           # source-anchored text packets (not token count)
+    max_chars_per_call: int = 15_000
     skip_sections: tuple = ("references", "acknowledgements", "author_info", "front_matter_meta")
 
-    # Validation
     min_confidence_for_auto_accept: float = 0.85
 
-    # Materials Project linking (src/pipeline/materials_link.py; no Claude call, free API)
-    mp_link: bool = False                      # True: after `resolve`, check formulas and link materials to MP
-                                               # entries (computed reference data). Key: MP_API_KEY in .env
-    mp_db_version: str | None = None           # pin an MP database release for reproducible runs; None = current
-    mp_allow_live: bool = True                 # False = use cached MP responses only
+    mp_link: bool = False
+    mp_db_version: str | None = None
+    mp_allow_live: bool = True
 
     extra: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
@@ -102,7 +87,6 @@ class Config:
             try:
                 self.ontology_file, self.notes = resolve_ontology_file(r / "ontology", self.profile_file)
             except FileNotFoundError as exc:
-                # Parsing doesn't need the ontology; Pipeline.ontology raises when the LLM stages do.
                 self.notes = [str(exc)]
         if self.max_chars_per_call < 512 or self.max_output_tokens <= 0:
             raise ValueError("max_chars_per_call must be >=512 and max_output_tokens must be positive")
@@ -126,7 +110,7 @@ class Config:
             d.mkdir(parents=True, exist_ok=True)
 
     def fingerprint_fields(self) -> dict:
-        """Settings that change extraction results (used for stage skipping)."""
+        """Settings that affect results (used to decide when to skip a stage)."""
         return {
             "extraction_mode": self.extraction_mode,
             "context_call_mode": self.context_call_mode,
@@ -156,14 +140,14 @@ class Config:
 
 
 def load_api_key(project_root: Path) -> str | None:
-    """ANTHROPIC_API_KEY from the environment, else from a local .env file. Never printed."""
+    """Get ANTHROPIC_API_KEY from the environment or .env. Never printed."""
     load_env(project_root)
     key = os.getenv("ANTHROPIC_API_KEY", "").strip()
     return key if key and not key.endswith("...") else None
 
 
 def load_env(project_root: Path) -> None:
-    """Load <repo>/.env into os.environ (python-dotenv; existing variables win)."""
+    """Load .env into os.environ (existing variables win)."""
     env = Path(project_root) / ".env"
     if not env.exists():
         return

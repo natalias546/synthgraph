@@ -1,12 +1,12 @@
-"""Stage 5 — Validation: code checks what the model claims (form and provenance, not truth).
+"""Validation: code checks what the model claimed (form and source, not whether it's true).
 
-Checks per item:
-  * evidence quotes exist in the cited paragraph (no fuzzy repair; near-misses only diagnosed)
-  * referenced IDs exist; relation subject/object types match the profile's domain/range
-  * the reported number actually appears in the cited evidence paragraph(s)
-  * OTHER classes carry a proposed label (-> ontology gap list)
-  * units parse (pint) -> SI value for cross-paper comparison
-Status: auto_accepted | needs_review | rejected. `verified_semantic_truth` is always False.
+For each item we check that:
+  * the quote really is in the cited paragraph
+  * referenced IDs exist and relation types fit the ontology
+  * the number appears in the cited text
+  * OTHER classes come with a suggested label
+  * units parse, so values can be converted to SI
+Status is auto_accepted, needs_review or rejected.
 """
 from __future__ import annotations
 
@@ -18,9 +18,6 @@ from collections import Counter
 from .clean import match_key
 from ..ontology_loader import OTHER, Profile
 
-# ---------------------------------------------------------------------------
-# Units
-# ---------------------------------------------------------------------------
 _UREG = None
 
 
@@ -49,14 +46,14 @@ def normalize_unit_text(unit: str) -> str:
         u = u.replace(k, v)
     u = re.sub(r"\bat\.?\s*percent", "at_percent", u)
     u = re.sub(r"\bwt\.?\s*percent", "wt_percent", u)
-    u = re.sub(r"([A-Za-z])(-?\d)\b", r"\1^\2", u)          # cm-3 -> cm^-3, cm2 -> cm^2
+    u = re.sub(r"([A-Za-z])(-?\d)\b", r"\1^\2", u)
     u = re.sub(r"\s+", " ", u)
     u = u.replace(" ", "*") if not re.search(r"[*/]", u) and " " in u else u
     return u
 
 
 def normalize_quantity(value, unit):
-    """Return (value_si, unit_si, unit_normalized) or (None, None, reason)."""
+    """Return (value_si, unit_si, unit_normalized), or (None, None, reason)."""
     if value is None or not unit:
         return None, None, None
     try:
@@ -68,9 +65,6 @@ def normalize_quantity(value, unit):
         return None, None, f"unparsed unit: {type(exc).__name__}"
 
 
-# ---------------------------------------------------------------------------
-# Evidence anchoring
-# ---------------------------------------------------------------------------
 def _numbers(text: str) -> set[str]:
     t = match_key(text or "").replace(",", "")
     return {n.lstrip("0") or "0" for n in re.findall(r"\d+(?:\.\d+)?", t)}
@@ -127,9 +121,6 @@ class Anchorer:
         return {**res, "anchor": "not_found"}
 
 
-# ---------------------------------------------------------------------------
-# Main validation
-# ---------------------------------------------------------------------------
 def _group_of(item_id: str, kinds: dict[str, str]) -> str | None:
     if item_id.startswith("PROP:"):
         return "property"
@@ -139,7 +130,7 @@ def _group_of(item_id: str, kinds: dict[str, str]) -> str | None:
 def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, min_conf: float,
                    approved_primary_sentence_ids: set[str] | None = None,
                    approved_visual_paragraph_ids: set[str] | None = None) -> dict:
-    """Validate against the pre-LLM selected PRIMARY evidence allowlist (manual review not required)."""
+    """Validate against the selected main sentences (no manual review needed)."""
     anch = Anchorer(paragraphs)
     approved_visual_paragraph_ids = approved_visual_paragraph_ids or set()
     p1, p2, p3 = extraction["pass1"], extraction["pass2"], extraction["pass3"]
@@ -185,9 +176,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         if any(a["anchor"] == "found_in_other_paragraph" for a in anchors):
             notes.append("quote found in a different paragraph than cited")
         if approved_primary_sentence_ids is not None:
-            # Original paragraph text remains available for audit, but only a
-            # selected PRIMARY sentence can support an asserted fact.
-            # Context-only or excluded sentences are not evidence allowlists.
             for a in anchors:
                 if a.get("paragraph_id") in approved_visual_paragraph_ids and a.get("literal_match"):
                     continue
@@ -218,9 +206,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
                        or obj.get("name_in_paper") or obj.get("property_name_in_text") or obj.get("technique_name_in_text")}
                 notes.append("class not in ontology (gap)")
         if obj.get("extraction_method") == "llm_context_only":
-            # The model's probability is support metadata, not a reason to force
-            # review when the source and active ontology both resolve uniquely.
-            # Unmapped classes and weak evidence are handled by the other gates.
             pass
         elif obj.get("candidate_status") == "provisional_not_verified":
             notes.append("algorithmic measurement association is provisional")
@@ -231,9 +216,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         pol = obj.get("polarity")
         if pol in ("negated", "hypothetical"):
             notes.append(f"polarity={pol}")
-        # Non-blocking documentation / class-gap notes are tracked separately
-        # from evidence failures and semantic safety checks. These warnings do
-        # not erase an otherwise grounded and correctly typed observation.
         informational = ("class not in ontology (gap)",
                          "algorithmic measurement association is provisional",
                          "quote only matches after normalization",
@@ -248,8 +230,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         elif (obj.get("confidence") or 0) >= min_conf:
             status = "auto_accepted"
         elif firmly_grounded:
-            # Lower confidence is NOT proof of an ontology mismatch. Preserve
-            # the extraction as a candidate; canonical graph remains stricter.
             status = "candidate_accepted"
         else:
             status = "needs_review"
@@ -265,7 +245,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             ("input_ids", ["sample", "material"]), ("output_sample_ids", ["sample"]),
             ("precursor_material_ids", ["material"]), ("follows_step_id", ["process"])])
         for prm in p["parameters"]:
-            # Parameters have no evidence of their own (see schemas.py); they are checked against the step's.
             pv = check("parameter", {**prm, "evidence": prm.get("evidence") or p.get("evidence", []),
                                      "confidence": p.get("confidence")}, "attribute_class", "process_attribute")
             if prm.get("value") is not None:
@@ -288,9 +267,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
                                    "text": m.get("technique_name_in_text")}
         if not m["sample_ids"] and not m["material_ids"]:
             it["notes"].append("value not linked to a sample or material")
-        # Provenance category is not itself a quality defect: a documented
-        # computed result can be valid, and an accurately attributed cited
-        # result is not automatically an ontology gap.
         if m.get('data_origin') == 'unclear':
             it['notes'].append('measurement origin remains unclear')
         elif m.get('data_origin') == 'cited_from_other_work':
@@ -299,7 +275,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             if not (refs or provenance):
                 it['notes'].append('cited measurement has no explicit prior-publication attribution')
             elif refs:
-                # Require a *source* citation marker, not a generated label alone.
                 quoted_source=' '.join(anch.text.get(a.get('actual_paragraph_id') or a.get('paragraph_id'),'')
                                        for a in it['evidence_anchors'] if a.get('literal_match'))
                 if not any(re.search(r'\[\s*'+re.escape(str(r))+r'\s*\]',quoted_source) for r in refs):
@@ -312,9 +287,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
         if m.get("value") is not None and m.get("value_max") is not None and m["value_max"] < m["value"]:
             it["notes"].append("value_max < value")
         m["value_si"], m["unit_si"], m["unit_normalized"] = normalize_quantity(m.get("value"), m.get("unit"))
-        # A provisional *association* can be recorded without treating the
-        # ontology-class assignment as wrong. But numeric/provenance anomalies
-        # and missing sample identity remain reviewable.
         informational = {"algorithmic measurement association is provisional",
                          "technique not in ontology (gap)"}
         if any(note not in informational for note in it["notes"]) and it["status"] in ("auto_accepted", "candidate_accepted"):
@@ -327,13 +299,9 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
                    refs=[("material_ids", ["material"]), ("sample_ids", ["sample"])])
         if a.get("application_status") != "demonstrated":
             it["notes"].append("qualified_application_status=" + str(a.get("application_status") or "unclear"))
-            # Proposed use is a valid scientific *proposal*, never proof of a
-            # demonstrated device. The status is preserved for graph filtering.
         if a.get("application_status") in ("unclear", "negated") and it["status"] in ("auto_accepted", "candidate_accepted"):
             it["status"] = "needs_review"
         elif a.get("application_status") != "demonstrated" and it["status"] == "auto_accepted":
-            # Proposed/cited applications belong in the candidate graph only;
-            # no demonstrated device or outcome has been established.
             it["status"] = "candidate_accepted"
         items.append(it)
     for u in p3.get("unresolved_terms", []):
@@ -347,7 +315,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             it["notes"].append("comparison refers to same record; independent observations needed")
         if not (c.get("baseline_value_text") and c.get("target_value_text")):
             it["notes"].append("comparison lacks paired reported values")
-        # A comparison remains a qualified observation, not a direct causal edge.
         it["notes"].append("comparison requires source/condition review")
         if it["status"] == "auto_accepted":
             it["status"] = "needs_review"
@@ -379,9 +346,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             it["status"] = "needs_review"
         items.append(it)
 
-    # The exact ontology predicate check is independent of claim grounding.
-    # Unsupported contextual predicates do not become canonical OWL triples,
-    # but can be source-grounded statements in the candidate graph.
     already = set()
     for i, link in enumerate(p3.get('context_links', []), 1):
         if link.get('resolution_status') == 'exact_profile_predicate':
@@ -403,8 +367,6 @@ def validate_paper(extraction: dict, paragraphs: list[dict], profile: Profile, m
             'graph_tier': 'candidate', 'data': d,
         })
         already.add(rid)
-    # Non-application records are preserved as scientific statements instead
-    # of being forced into the application ontology subtree.
     for claim in p3.get('claims', []):
         if claim.get('id') in already:
             continue

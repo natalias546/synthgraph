@@ -1,4 +1,4 @@
-"""Local source links, process visualization and scientific-judge planning for Profile A."""
+"""Source links, a process chart and review planning for an organized paper."""
 from collections import defaultdict
 from decimal import Decimal
 from hashlib import sha256
@@ -22,7 +22,7 @@ INSET = re.compile(r"\binset\s+(?:(?:of|in|to)\s+)?(?:the\s+)?$", re.I)
 
 
 def visual_links(paper_id, structure, doc):
-    """Index actual captions, including standalone captions with no associated crop."""
+    """Index the captions, including ones without an image."""
     assets = {}
     targets = defaultdict(list)
     owners = defaultdict(list)
@@ -49,13 +49,12 @@ def visual_links(paper_id, structure, doc):
         for first in LABEL.finditer(text):
             kind = "figure" if first["kind"].lower().startswith("fig") else "table"
             if first.start()==0 and row.get("source_kind") in ("figure","table","caption"):
-                continue  # The caption heading defines its own label.
+                continue
             match = first
             while match:
                 number = match["number"].upper()
                 panel = (match["panel"] or "").strip("()").lower() or None
                 end = match.end()
-                # Publishers also write Fig. 2 (a).
                 separate = re.match(r"\s+\(([a-z])\)", text[end:], re.I)
                 if not panel and separate:
                     panel = separate[1].lower()
@@ -111,8 +110,6 @@ def prepare_inspection(model, structure, doc):
     for link in model["visual_references"]["links"]:
         if link["evidence_id"] in evidence:
             evidence[link["evidence_id"]].setdefault("visual_link_ids",[]).append(link["id"])
-    # Retain the exact reported procedure text, including measurements with no
-    # resolved numerical result. A method mention alone does not establish a value.
     method_rx = re.compile(r"\b(?:measurements?|spectroscop\w*|diffraction|microscopy|spectromet\w*|"
                            r"refinement|four.probe|magnetization studies|transport properties)\b",re.I)
     model["reported_methods"] = [dict(evidence_id=e["id"],text=e["sentence"])
@@ -123,7 +120,7 @@ def prepare_inspection(model, structure, doc):
 
 
 def process_chart(model):
-    """Standalone SVG. Branches group reported work; only explicit schedule rows imply sequence."""
+    """Make a standalone SVG of the workflow. Only explicit schedules imply an order."""
     evidence = model["evidence"]
     process = []
     groups = defaultdict(list)
@@ -211,7 +208,7 @@ JUDGE = ("Evaluate each proposed scientific assertion against its cited paper ev
 
 def judge_estimate(model, packets, *, budget_usd=0.50, input_rate=2, output_rate=10,
                    output_cap=1200):
-    """Price the serialized text-only judge requests offline, limiting the planned sum per paper."""
+    """Estimate the cost of the review requests offline, with a cap per paper."""
     if not all(math.isfinite(x) and x>=0 for x in (budget_usd,input_rate,output_rate)) or not isinstance(output_cap,int) or output_cap<=0:
         raise ValueError("Invalid budget, rate or output-token cap")
     records={r["id"]:r for r in model["records"]}
@@ -233,7 +230,6 @@ def judge_estimate(model, packets, *, budget_usd=0.50, input_rate=2, output_rate
                                 participants=event.get("participants",[]), conditions=event.get("conditions",[]),
                                 review_status=r.get("review_status","not reviewed"),
                                 verified_semantic_truth=r.get("verified_semantic_truth",False)))
-        # Send the actual proposed bindings, including rates, specimen, measurement and attribution.
         bindings=[v for v in model.get("thermal_schedules",[])+model.get("contextual_results",[])
                   if v["packet_id"]==packet["packet_id"]]
         references=[ref for e in sources for ref in by_sentence[e["id"]]]

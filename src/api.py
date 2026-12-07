@@ -1,13 +1,13 @@
-"""FastAPI service wrapping the graph query functions (src/queries.py) and the chatbot.
+"""FastAPI app for the graph queries and the chatbot.
 
-Run:  uvicorn src.api:app --reload        then open http://127.0.0.1:8000/docs
+Run:  uvicorn src.api:app --reload   then open http://127.0.0.1:8000/docs
 
-Settings (environment or .env):
-  GRAPH_SOURCE    auto (default) | files | neo4j | legacy   (see src.queries.load_graph)
-  GRAPH_DIR       legacy JSONL export folder (implies legacy)
-  CHAT_MODEL      Claude model for /chat (default: claude-sonnet-5-5)
-  ANTHROPIC_API_KEY for /chat; MP_API_KEY for live Materials Project lookups.
-Read-only: nothing here changes the graph or the extractions.
+Settings (.env or environment):
+  GRAPH_SOURCE   auto (default), files, neo4j or legacy
+  GRAPH_DIR      folder of the old JSONL export (means legacy)
+  CHAT_MODEL     model for /chat
+  ANTHROPIC_API_KEY for /chat, MP_API_KEY for Materials Project lookups
+It only reads; nothing here changes the graph.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def health():
 
 @app.post("/reload")
 def reload_graph():
-    """Re-read the graph after a new notebook run or Neo4j publish."""
+    """Reload the graph after new papers are added."""
     kg.cache_clear()
     return kg().stats()
 
@@ -90,7 +90,7 @@ def synthesis(material: str | None = None, process: str | None = None, limit: in
 
 @app.get("/claims")
 def claims(q: str | None = None, material: str | None = None, paper_id: str | None = None, limit: int = 20):
-    """Author statements (full-paper graph only)."""
+    """Author claims (full-paper graph only)."""
     return kg().find_claims(q, material, paper_id, limit)
 
 
@@ -101,23 +101,22 @@ def search(q: str, paper_id: str | None = None, k: int = 8):
 
 @app.get("/materials/{material}/materials-project")
 def material_mp_link(material: str):
-    """The MP entry for a material in the graph (linked during processing, or matched now)."""
+    """Materials Project entry for a material in the graph."""
     return kg().mp_link(material)
 
 
 @app.get("/materials-project/entry/{mp_id}")
 def materials_project_entry(mp_id: str):
-    """One MP entry in detail (magnetism, formation energy, density, moduli, ...)."""
+    """Details for one Materials Project entry."""
     return kg().mp_details(mp_id)
 
 
 @app.get("/materials-project/{formula}")
 def materials_project(formula: str):
-    """All MP entries for any formula."""
+    """All Materials Project entries for a formula."""
     return kg().mp_lookup(formula)
 
 
-# -- chat ------------------------------------------------------------------------
 class ChatRequest(BaseModel):
     question: str
     session_id: str | None = None
@@ -128,7 +127,7 @@ _sessions: dict = {}
 
 @app.post("/chat")
 def chat(req: ChatRequest):
-    """One chat turn. Send the returned session_id back to continue the same conversation."""
+    """One chat turn. Send back the session_id to keep the conversation going."""
     from .chatbot import DEFAULT_MODEL, GraphChat
     sid = req.session_id or uuid.uuid4().hex
     if sid not in _sessions:

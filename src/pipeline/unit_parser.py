@@ -1,10 +1,9 @@
-"""Case-sensitive offline unit recognizer backed by the local JSON-LD vocabulary."""
+"""Offline unit recognizer using the local JSON-LD unit vocabulary. Case-sensitive."""
 import json
 import re
 from pathlib import Path
 
 _REGISTRY = Path(__file__).resolve().parents[2] / "ontology/scientific_units.jsonld"
-
 
 
 def _pattern(symbol):
@@ -39,8 +38,6 @@ _patterns = [(re.compile(_pattern(symbol)), iri) for symbol, iri in _entries]
 _POWER = r"(?:\^\{[+\-−]?\d+\}|\^[+\-−]?\d+|[ \t]*[+\-−]\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
 _atom = "(?:" + "|".join(re.escape(s) for s, _ in _entries if re.fullmatch(r"[\wΩΩµμ°Å%]+", s)) + ")"
 _factor = _atom + _POWER + "?"
-# An operator or a power is evidence of another factor. Bare prose after
-# whitespace is not. Admit conventional prefixed symbols without assigning an IRI.
 _symbol = r"(?!(?i:and|to)\b)[A-Za-zµμΩΩÅ]+"
 _prefixed = r"(?:[fpnuµμmkMGT](?:s|g|m|L|V|A|W|Hz|Pa|J|N|F|S|K|Ω)|Hz|kg|atm|dyn)"
 _boundary = r"(?![\w⁺⁻^]|[-−]\d)"
@@ -52,7 +49,6 @@ _group = r"\(\s*" + _operand + r"(?:(?:\s+|\s*[·/]\s*)" + _operand + r")*\s*\)"
 _after_operator = "(?:" + _group + "|" + _operand + ")"
 _tail = (r"(?:\s*[·/]\s*" + _after_operator + _boundary +
          r"|\s+(?:" + _powered + "|" + _bare + ")" + _boundary + ")*")
-# Match registered multi-token aliases first, then consume any extra factors.
 _head = "(?:" + "|".join([pat.pattern for pat, _ in _patterns] + [_powered, _bare]) + ")"
 UNIT = "(?-i:" + _head + _boundary + _tail + r"(?!\s*[·/]))"
 
@@ -64,7 +60,7 @@ _digits = str.maketrans("⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹−", "+-0123456789-")
 
 
 def _factors(raw):
-    """Each factor retains its source spelling and its preceding separator."""
+    """Each factor keeps its original spelling and separator."""
     factors = []
     pos = 0
     group = False
@@ -118,11 +114,9 @@ _equivalents = {key: iri for symbol, iri in _entries if (key := _signature(_fact
 
 
 def unit_metadata(raw):
-    # In this conductance expression h is Planck's constant, not an hour.
     if re.fullmatch(_pattern("e^2/h"), raw):
         return {"unit_iri": "urn:synthgraph:unit:ElementaryChargeSquaredPerPlanckConstant",
                 "unit_status": "resolved", "unit_factors": [], "unit_prefix_power10": None}
-    # Docling occasionally joins the speed factors and separates the exponent.
     factor_text = re.sub(r"^mmh(?=\s*[-−]1$)", "mm h", raw)
     factor_text = re.sub(r"^([µμ]Ω)cmK(?=[⁻^−-])", r"\1 cm K", factor_text)
     factors = _factors(factor_text)

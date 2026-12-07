@@ -1,10 +1,8 @@
-"""Citation-preserving splitting of source packets for LLM extraction.
+"""Split text packets for the model without breaking citations.
 
-A packet contains a preamble (paper title, instructions, glossary) followed by
-source blocks starting with an original paragraph reference: ``[P1 | ...]``.
-Keep whole blocks together when possible. In the rare case that *one* source
-block exceeds the configured limit, repeat its source header in both pieces.
-Never change the quoted source text, and preserve stable hierarchical chunk IDs.
+A packet has a header (title, instructions, glossary) and then source blocks that start with a
+paragraph reference like [P1 | ...]. We keep whole blocks together when we can. If one block is too
+big on its own, its header gets repeated in both halves. The quoted text is never changed.
 """
 from __future__ import annotations
 
@@ -16,7 +14,7 @@ _BREAK = re.compile(r"\n\n|\n|(?<=[.!?;])\s+|\s+")
 
 
 def _find_nearest_break(text: str, target: int, *, minimum: int = 1) -> int:
-    """Select a boundary near the middle, never returning an empty side."""
+    """Pick a split point near the middle, never leaving one side empty."""
     candidates = [m.end() for m in _BREAK.finditer(text)
                   if minimum <= m.end() <= len(text) - minimum]
     if candidates:
@@ -25,7 +23,7 @@ def _find_nearest_break(text: str, target: int, *, minimum: int = 1) -> int:
 
 
 def _pieces(text: str) -> tuple[str, list[tuple[str | None, str]]]:
-    """Return repeated preamble and citation-anchored blocks; supports raw text."""
+    """Split a packet into its header and source blocks."""
     markers = list(_SOURCE_HEADER.finditer(text))
     if not markers:
         return "", [(None, text)]
@@ -38,17 +36,15 @@ def _pieces(text: str) -> tuple[str, list[tuple[str | None, str]]]:
 
 
 def bisect_document(d: dict[str, Any], *, min_body_chars: int = 128) -> tuple[dict, dict] | None:
-    """Return two source-anchored subpackets, or None if too small to split safely.
+    """Split a packet in two, or return None if it's too small to split safely.
 
-    Chunk identifiers use ``a``/``b`` suffixes, including recursive retries.
-    This makes retry labels deterministic and replays independent cache hits.
+    The halves get a/b suffixes so retries are predictable and can reuse the cache.
     """
     text = d["text"]
     if len(text) < 2 * min_body_chars:
         return None
     preamble, blocks = _pieces(text)
     if len(blocks) >= 2:
-        # Split at the whole source-block boundary nearest half of source size.
         target = sum(len(b) for _, b in blocks) / 2
         offset = 0
         cutoff = 1
@@ -63,7 +59,6 @@ def bisect_document(d: dict[str, Any], *, min_body_chars: int = 128) -> tuple[di
         for part in halves:
             body = "\n\n".join(block for _, block in part)
             texts.append((preamble + "\n\n" + body) if preamble else body)
-        # Do not replicate a preamble that dwarfs the source, defeating splitting.
         if max(len(t) for t in texts) >= len(text):
             return None
     else:
@@ -83,7 +78,6 @@ def bisect_document(d: dict[str, Any], *, min_body_chars: int = 128) -> tuple[di
     out = []
     for suffix, new_text in zip("ab", texts):
         source_ids = [m.group(1) for m in _SOURCE_HEADER.finditer(new_text)]
-        # For raw text without source markers, do not invent paragraph ownership.
         ids = list(dict.fromkeys(source_ids)) if source_ids else list(d.get("paragraph_ids", []))
         out.append({**d, "chunk": f"{d['chunk']}{suffix}", "text": new_text,
                     "paragraph_ids": ids, "chars": len(new_text)})
@@ -91,10 +85,9 @@ def bisect_document(d: dict[str, Any], *, min_body_chars: int = 128) -> tuple[di
 
 
 def split_document_to_limit(d: dict[str, Any], max_chars: int, *, max_depth: int = 12) -> list[dict]:
-    """Proactively split oversized source packets before they reach the LLM.
+    """Split packets that are too big before they're sent.
 
-    Raises instead of silently sending packets over the limit when one large
-    inseparable preamble or source header prevents a provenance-safe split.
+    Raises if a split isn't possible without losing the source references.
     """
     if max_chars < 512:
         raise ValueError("max_chars_per_call must be at least 512")

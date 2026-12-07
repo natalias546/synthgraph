@@ -1,6 +1,6 @@
-"""Local source-grounding/ontology compatibility gate for contextual graph edges.
+"""Checks whether a context edge is grounded in the source and fits the ontology.
 
-This is *not* an independent scientific-truth verification procedure.
+This doesn't check whether the science is true.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ NEGATION = re.compile(r'\b(?:not|no|without|neither|absence of)\b', re.I)
 
 
 def assess_context_relation(obj: dict, spec, anchor_results: list[dict]) -> list[str]:
-    """Return reasons preventing automatic *source-grounded* acceptance."""
+    """Return the reasons something can't be auto-accepted."""
     reasons = []
     if obj.get('extraction_method') != 'resolver_exact_context_phrase':
         return reasons

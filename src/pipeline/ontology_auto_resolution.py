@@ -1,9 +1,7 @@
-"""Evidence-constrained automatic ontology mapping, independent of LLM confidence.
+"""Automatic ontology matching based on evidence, not model confidence.
 
-Tier 1: exact active labels or explicitly defined document abbreviations may be
-mapped to EXISTING OWL classes. An LLM choice alone, synonym similarity, a shared
-parent, and domain/range compatibility do not establish equivalence.
-Tier 2: everything else stays source-grounded and provisional.
+Tier 1: exact labels or abbreviations defined in the paper can map to existing classes.
+Tier 2: everything else stays tentative.
 """
 from __future__ import annotations
 
@@ -32,7 +30,7 @@ def existing_target(gap: dict, target_iri: str, resolver) -> bool:
 
 
 def _explicit_expansion(short: str, long: str, sentence: str) -> bool:
-    """Require the exact (unambiguous) short/long definition in original evidence."""
+    """The paper has to define the abbreviation exactly."""
     if not re.fullmatch(r"[A-Za-z]{2,8}", short.strip()):
         return False
     words = re.findall(r"[A-Za-z]+", long)
@@ -47,22 +45,19 @@ def _explicit_expansion(short: str, long: str, sentence: str) -> bool:
 
 
 def verify_mapping(gap: dict, target_iri: str, resolver, *, evidence_sentences=()) -> dict | None:
-    """Return an auditable local proof or abstain; never trust an LLM's score.
+    """Return a proof we can check, or give up. Model scores aren't trusted.
 
-    This purposefully does NOT auto-accept predicates from a name match: their
-    subject/object referents and assertion meaning require independent checks.
+    Relations aren't auto-accepted from a name match because their subject and object need checking too.
     """
     if not existing_target(gap, target_iri, resolver) or gap.get("gap_type") != "class":
         return None
     group = _group(gap.get("group", ""))
     term = normalize(gap.get("source_term", ""))
     entry = resolver.by_iri[group, target_iri]
-    # Unique active class with exactly the same LABEL (not generic synonym).
     matching = [e for e in resolver.entries.get(group, []) if normalize(e.label) == term]
     if term and len({e.iri for e in matching}) == 1 and matching[0].iri == target_iri:
         return {"rule": "unique_existing_class_label", "source_term": gap["source_term"],
                 "ontology_fingerprint": resolver.fingerprint, "policy": POLICY_VERSION}
-    # Exact explicit expansion in this source document; not an ungrounded guess.
     if len({e.iri for e in resolver.entries.get(group, []) if normalize(e.label) == normalize(entry.label)}) != 1:
         return None
     for sentence in evidence_sentences:
@@ -74,7 +69,7 @@ def verify_mapping(gap: dict, target_iri: str, resolver, *, evidence_sentences=(
 
 
 def local_candidate(gap: dict, resolver, *, evidence_sentences=()) -> dict | None:
-    """Find only exactly defensible existing mappings; no fuzzy auto-equivalence."""
+    """Only find mappings we can defend exactly. No fuzzy matches."""
     if gap.get("gap_type") != "class":
         return None
     group = _group(gap.get("group", ""))
@@ -97,7 +92,7 @@ def local_candidate(gap: dict, resolver, *, evidence_sentences=()) -> dict | Non
 
 
 def memory_hit(record: dict, gap: dict, resolver, *, evidence_sentences=()) -> dict | None:
-    """Ontology-version and evidence-aware replay of a previously auto-verified mapping."""
+    """Replay an earlier automatic mapping if the ontology version and evidence still match."""
     if not record.get("auto_verified") or record.get("ontology_fingerprint") != resolver.fingerprint:
         return None
     if record.get("auto_policy_version") != POLICY_VERSION:
@@ -108,7 +103,7 @@ def memory_hit(record: dict, gap: dict, resolver, *, evidence_sentences=()) -> d
 
 
 def save_verified_mapping(registry_path: Path, gap: dict, resolved: dict, resolver) -> None:
-    """Persist only independently proven mappings; never overwrite manual approvals."""
+    """Only save proven mappings, and never overwrite manual approvals."""
     import json
     path = Path(registry_path)
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": "1.0", "mappings": []}
@@ -118,7 +113,7 @@ def save_verified_mapping(registry_path: Path, gap: dict, resolved: dict, resolv
     matches = [m for m in data["mappings"] if (m.get("gap_type"), m.get("group"),
                  m.get("source_term", "").casefold().strip()) == key]
     if any(m.get("approved") and not m.get("auto_verified") for m in matches):
-        return  # A human-approved mapping has precedence and is never overwritten.
+        return
     data["mappings"] = [m for m in data["mappings"] if m not in matches]
     data["mappings"].append({"gap_type": gap["gap_type"], "group": gap["group"],
         "source_term": key[2], "target_iri": resolved["target_iri"],
@@ -130,7 +125,7 @@ def save_verified_mapping(registry_path: Path, gap: dict, resolved: dict, resolv
 
 def remaining_gap_count(gap_report: dict, resolver, structure: dict, registry_path: Path,
                         *, auto_resolve: bool = True) -> int:
-    """Count gaps requiring an optional LLM; pure offline read, never mutates registry."""
+    """Count the gaps that could use the optional model step. Read-only."""
     import json
     path = Path(registry_path)
     memory = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"mappings": []}

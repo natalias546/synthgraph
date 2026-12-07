@@ -1,4 +1,4 @@
-"""Source-scoped intermediate records. All interpretations are candidates."""
+"""In-between records tied to the source. Everything here is a candidate."""
 from dataclasses import dataclass, field, asdict
 from hashlib import sha256
 import re

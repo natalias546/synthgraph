@@ -1,4 +1,4 @@
-"""Publish an entire paper and its review overlay in one Neo4j transaction."""
+"""Publish a whole paper and its review data to Neo4j in one transaction."""
 import json
 import re
 from collections import defaultdict

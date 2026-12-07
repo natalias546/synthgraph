@@ -1,10 +1,9 @@
-"""Evaluate mapping outcomes against manually labeled evidence (no model calls).
+"""Score ontology mappings against hand-labeled data (no model calls).
 
 Usage:
   python scripts/evaluate_mapping_quality.py gold.jsonl predictions.jsonl
-Each JSONL row: {"mapping_id":"...", "iri":"..." | null}
-Predictions may also use ``matched_iri``. Null means abstained/unresolved.
-Metrics are computed only for IDs in gold; unjudged predictions are excluded.
+Each row: {"mapping_id":"...", "iri":"..." | null}. Null means no mapping.
+Only IDs in the gold file are scored.
 """
 from __future__ import annotations
 import argparse,json

@@ -1,4 +1,4 @@
-"""Small I/O helpers: hashing, JSON save/load with read-back checks, stage skipping."""
+"""Small file helpers: hashing, JSON save/load and stage skipping."""
 from __future__ import annotations
 
 import hashlib
@@ -22,7 +22,7 @@ def sha256_json(value: Any) -> str:
 
 
 def portable(value: Any) -> Any:
-    """Convert to plain JSON types; NaN/inf become null (as in the Murari notebook)."""
+    """Convert to plain JSON types; NaN and inf become null."""
     if isinstance(value, dict):
         return {str(k): portable(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
@@ -50,16 +50,15 @@ def read_json(path: Path) -> Any:
 
 
 def paper_id_from_filename(path: Path) -> str:
-    """Stable, filesystem-safe paper ID from the PDF filename."""
+    """Safe paper ID from the PDF filename."""
     stem = Path(path).stem
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", stem).strip("_")[:80]
 
 
 class StageStore:
-    """Per-paper stage outputs at data/extractions/<paper_id>/<stage>.json.
+    """Saved stage outputs at data/extractions/<paper_id>/<stage>.json.
 
-    A stage is skipped when its saved output exists and was produced from the same
-    input fingerprint (e.g. the PDF hash + config + upstream stage hash).
+    A stage is skipped when its saved output exists and came from the same inputs.
     """
 
     def __init__(self, root: Path, paper_id: str):

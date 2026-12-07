@@ -1,11 +1,10 @@
-"""Versioned, evidence-checked promotion into a full paper export snapshot."""
+"""Promote reviewed items into the full-paper export, with versioning and evidence checks."""
 import copy
 import json
 import re
 from .paper_inspection import digest
 
 VERSION = "paper-promotion.v1"
-# Scientific roles refine the graph's existing relationship types.
 REGISTRY = {
     "MEASURED_DOWN_TO": ("MeasurementRun", "HAS_CONDITION", "Condition", "lower_measurement_temperature_limit"),
     "measurement_temperature": ("value", "measurement_temperature", "temperature", "measurement_temperature"),
@@ -38,7 +37,6 @@ def plan(package):
             rel=f["relationship"]
             mapping=REGISTRY.get(rel)
             if rel=="MEASURED_DOWN_TO":
-                # Bind the specimen name and bound in the same clause. A later anomaly is a different role.
                 label=entities.get(s,{}).get("label","").removesuffix(" specimen")
                 if not label:
                     continue
@@ -82,7 +80,7 @@ def plan(package):
 
 
 def apply(package, proposals, decisions):
-    """Apply decisions to their exact base snapshot; repeated calls from that base are identical."""
+    """Apply decisions to the exact snapshot they were made on. Running it again gives the same result."""
     current={p["id"]:p for p in plan(package)}
     if proposals!=list(current.values()):
         raise ValueError("Stale or modified promotion preview")

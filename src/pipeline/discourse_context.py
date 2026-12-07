@@ -1,4 +1,4 @@
-"""Bounded, section-scoped discourse. No future mention is an antecedent."""
+"""Context limited to the current section. Only earlier mentions count."""
 from dataclasses import dataclass, field
 from copy import deepcopy
 

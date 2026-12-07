@@ -1,7 +1,6 @@
-"""Build an additive source-context OWL extension from the v11 curated ontology.
+"""Build the source-context extension on top of the v11 ontology.
 
-rdflib constructs the small extension. The original RDF/XML body is copied
-byte-for-byte, with new RDF/XML statements inserted before the closing tag.
+The original OWL is copied as-is and the new statements are added before the closing tag.
 """
 from __future__ import annotations
 import argparse, json, hashlib
@@ -13,8 +12,6 @@ LIT=Namespace('https://w3id.org/matsci/ontology/literature/')
 CORE=Namespace('https://w3id.org/matsci/ontology/')
 EX=Namespace('https://w3id.org/matsci/ontology/extraction/')
 
-# Record descriptions are information entities; physical qualities/state/phenomena
-# are subclassed separately to avoid an OWL category error.
 CLASSES={
  'ScientificSourceObject':(str(LIT.ScientificExtractionRecord),'Original equation/plot/table bibliographic source object.'),
  'BibliographicSourceEntry':(str(EV.ScientificSourceObject),'One reference entry, independent of internal periods.'),
@@ -41,7 +38,6 @@ CLASSES={
  'PhaseCoherenceLengthDescription':(str(EV.FittedParameterDescription),'HLN fitted phase-coherence length L_phi.'),
  'RietveldRefinementMethod':(str(CORE.ExperimentalMethod),'Full-profile crystallographic diffraction refinement method.'),
 }
-# Object properties: typed record links use domain/range without over-asserting physical causation.
 OBJECT={
  'hasSourceEquation':('ScientificSourceObject','ScientificEquationRecord'),
  'hasPlot':('ScientificSourceObject','ScientificPlotRecord'),
@@ -94,7 +90,6 @@ def build(root:Path, base:Path):
         for alias in aliases:
             graph.add((EV[syn],URIRef('http://www.w3.org/2004/02/skos/core#altLabel'),Literal(alias)))
     graph.serialize(destination=str(extension),format='turtle')
-    # serialize only new RDF/XML statements, then insert within the old root.
     xml=graph.serialize(format='xml').encode('utf-8')
     start=xml.find(b'>',xml.index(b'<rdf:RDF'))+1
     end=xml.rfind(b'</rdf:RDF>')

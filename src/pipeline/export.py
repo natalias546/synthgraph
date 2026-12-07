@@ -1,8 +1,7 @@
-"""Stage 7 — Export: nodes/relationships JSONL (APOC JSON-lines format, like feder-graph/),
-RDF Turtle, review queue and ontology-gap report. Loading into Neo4j: src/load_graph.py.
+"""Export the legacy graph: nodes/relationships JSONL, RDF Turtle, a review queue and an ontology-gap report.
 
-Every node and edge keeps provenance: paper_id, status, confidence and the evidence
-quotes (paragraph, page, quote, anchor result). Nothing is marked verified.
+Every node and edge keeps its paper, status, confidence and evidence quotes. Nothing is marked verified.
+To load into Neo4j use src/load_graph.py.
 """
 from __future__ import annotations
 
@@ -26,15 +25,12 @@ class GraphBuilder:
     def __init__(self, profile: Profile, include_statuses=INCLUDE_STATUSES):
         self.profile = profile
         self.include = set(include_statuses)
-        # Backward compatibility: callers requesting a candidate graph via the
-        # older 'needs_review' filter should also receive grounded candidates.
         if "needs_review" in self.include:
             self.include.add("candidate_accepted")
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
         self._add_ontology()
 
-    # -- primitives ------------------------------------------------------------
     def node(self, nid: str, label: str, **props):
         n = self.nodes.setdefault(nid, {"id": nid, "label": label})
         for k, v in props.items():
@@ -64,18 +60,14 @@ class GraphBuilder:
         elif label == OTHER:
             self.nodes[nid]["proposed_class"] = proposed
 
-    # -- authoritative v2 fact-store projection -------------------------------
     def add_fact_store(self, paper_id: str, meta: dict, fact_store: dict):
-        """Export one validated fact store, not parallel legacy extraction passes.
+        """Export one validated fact store.
 
-        Graphs are tier-filtered. Canonical contains only approved mapped edges
-        and accepted record nodes. Unknown predicates and source-only claims
-        are represented as candidate statement nodes, never invented OWL edges.
+        The main graph only has approved edges and accepted nodes. Unknown relations and source-only
+        claims become candidate statement nodes instead of made-up OWL edges.
         """
         self.node(paper_id, "Paper", title=meta.get("title"), pdf=meta.get("pdf"),
                   sha256=meta.get("sha256"))
-        # Provisional mapping suggestions are visible only in candidate output,
-        # never transformed into asserted ontology edges.
         if 'auto_accepted' not in self.include:
             for proposal in fact_store.get('ontology_mapping_proposals', []):
                 nid = f"{paper_id}::ontology_gap::{proposal['gap_id']}"
@@ -97,7 +89,6 @@ class GraphBuilder:
             for link in (s.get('typed_record') or {}).get('required_links', []):
                 if link.get('subject_id'): references.add(link['subject_id'])
                 if link.get('object_id'): references.add(link['object_id'])
-        # Entities are projected directly from the unified fact store.
         entity_nodes = {}
         for entity in fact_store.get('entities', []):
             if entity.get('entity_id') not in references:
@@ -114,8 +105,6 @@ class GraphBuilder:
                      'model_record':'ScientificModel'}.get(kind, 'ScientificEntity')
             iri = (entity.get('ontology_alignment') or {}).get('iri')
             if kind == 'material':
-                # Chemical identity should be shared across publications, not
-                # limited to paper-local M1/M2 IDs.
                 d = entity.get('source_record') or {}
                 nodeid = global_material_id(self.profile, d.get('ontology_class') or 'OTHER',
                                             entity['label'], d.get('formula'))
@@ -171,8 +160,6 @@ class GraphBuilder:
                 eid = st.get(side, {}).get('id')
                 if eid in entity_nodes:
                     self.edge(nodeid, rel, entity_nodes[eid], paper_id=paper_id, status=status)
-            # Candidate record links are provenance annotations only. This
-            # NEVER asserts a provisional OWL object property in Neo4j.
             if candidate:
                 for part in (st.get('typed_record') or {}).get('required_links', []):
                     target=entity_nodes.get(part.get('object_id'))
@@ -181,9 +168,6 @@ class GraphBuilder:
                                   candidate_owl_property=part.get('predicate_iri'),
                                   candidate_relation=part.get('relation'),paper_id=paper_id,
                                   status=status, statement_id=st['statement_id'])
-            # Never assert unknown ontology predicates, even if LLM confidence
-            # is high. A mapped domain/range-compatible direct edge is allowed
-            # only after the deterministic validator approved it.
             pred = st.get('predicate', {}).get('ontology_iri')
             su, ob = st.get('subject', {}).get('id'), st.get('object', {}).get('id')
             if not candidate and pred and su in entity_nodes and ob in entity_nodes:
@@ -191,9 +175,6 @@ class GraphBuilder:
                           entity_nodes[ob], ontology_property=pred, paper_id=paper_id,
                           status=status, evidence=json.dumps(ev, ensure_ascii=False),
                           statement_id=st['statement_id'], verified=False)
-            # Reuse the existing OWL record ontology, including additional
-            # fitting/measurement value and condition links. Never assert a
-            # provisional link or an unregistered/incompatible OWL property.
             if not candidate:
                 from .ontology_semantic_index import OntologySemanticIndex
                 from types import SimpleNamespace
@@ -215,8 +196,6 @@ class GraphBuilder:
                               ontology_property=pi, paper_id=paper_id, status=status,
                               statement_id=st['statement_id'], verified=False)
 
-        # Project the SAME evidence-first semantic graph, not a second set of
-        # invented ontology assertions. Provisional roles are reified nodes.
         self._add_semantic_graph(paper_id, fact_store, entity_nodes)
 
     def _add_semantic_graph(self, paper_id: str, fact_store: dict, known_entities: dict):
@@ -225,8 +204,6 @@ class GraphBuilder:
         canonical_only='auto_accepted' in self.include and 'candidate_accepted' not in self.include
         selected=[e for e in sg.get('edges', [])
                   if (e.get('status')=='canonical') == canonical_only]
-        # A candidate projection includes only non-canonical relationships.
-        # The canonical graph must contain only verified OWL links.
         if not selected:return
         refs={key for edge in selected for key in (edge['subject_id'],edge['object_id'])}
         node_ids={}
@@ -256,8 +233,6 @@ class GraphBuilder:
             if canonical_only:
                 if not iri:continue
                 typ=role.upper()
-                # Do not duplicate a record-level edge already emitted from a
-                # verified scientific statement in this same export run.
                 if any(x.get('source')==subj and x.get('target')==obj and
                        x.get('type')==typ and x.get('ontology_property')==iri for x in self.edges):
                     continue
@@ -276,12 +251,11 @@ class GraphBuilder:
                 self.edge(fact_id,'HAS_OBJECT',obj,paper_id=paper_id)
                 self.edge(fact_id,'CANDIDATE_REPORTED_IN',paper_id,paper_id=paper_id)
 
-    # -- one paper --------------------------------------------------------------
     def _add_mp_link(self, gid: str, paper_id: str, link: dict, db_version: str | None):
-        """Materials Project data hangs off the Material node as COMPUTED reference data.
+        """Materials Project data hangs off the Material node as computed reference data.
 
-        CORRESPONDS_TO is drawn only for an unambiguous link; otherwise the candidates are listed on
-        the Material node for review. MP entries are never merged into samples or measurements."""
+        CORRESPONDS_TO is only drawn for a clear match; otherwise the candidates are listed for review.
+        """
         m = self.nodes[gid]
         if link.get("reduced_formula"):
             m.setdefault("reduced_formula", link["reduced_formula"])
@@ -307,7 +281,7 @@ class GraphBuilder:
     def add_paper(self, paper_id: str, meta: dict, resolved: dict, links: dict | None = None):
         self.node(paper_id, "Paper", title=meta.get("title"), pdf=meta.get("pdf"), sha256=meta.get("sha256"))
         items = [it for it in resolved["items"] if it["status"] in self.include]
-        local = {}  # local ID -> graph node ID
+        local = {}
         mp_links = {r["local_id"]: r for r in (links or {}).get("links", [])}
 
         def base(it):
@@ -321,7 +295,6 @@ class GraphBuilder:
             d = it["data"]
             if it["kind"] == "material":
                 link = mp_links.get(d.get("id"))
-                # A checked formula merges spelling variants across papers (Se3Bi2 = Bi2Se3).
                 key_formula = (link or {}).get("reduced_formula") or d.get("formula")
                 gid = global_material_id(self.profile, d["ontology_class"], d["name"], key_formula)
                 self.node(gid, "Material", name=d["name"], formula=d.get("formula"),
@@ -367,7 +340,6 @@ class GraphBuilder:
                 local[d["id"]] = nid
                 self.edge(nid, "REPORTED_IN", paper_id)
                 if d.get('data_origin') == 'cited_from_other_work':
-                    # A citation mention is NOT a verified prior-publication fact.
                     for ref in d.get('cited_reference_ids', []):
                         ref_label=str(ref).strip()
                         if not re.fullmatch(r'\d+[a-z]?',ref_label,re.I):
@@ -403,8 +375,6 @@ class GraphBuilder:
                 local[d["id"]] = nid
                 self.edge(nid, "REPORTED_IN", paper_id)
             elif it["kind"] in ("context_relation_candidate", "qualified_claim"):
-                # This claim node is always in the candidate-only output. Never
-                # assert a fabricated OWL object property from free-text prose.
                 nid = f"{paper_id}::{d['id']}"
                 semantic = d.get('semantic_relation', 'unclassified_relation')
                 label = "ScientificClaim" if semantic != 'unclassified_relation' else "UnresolvedRelation"
@@ -424,8 +394,6 @@ class GraphBuilder:
                 self.node(nid, "Entity", name=d["name"], aliases=d.get("aliases"),
                           ontology_class=d["ontology_class"],
                           entity_group=d.get("entity_group"), **base(it))
-                # v11 scientific context groups (phenomenon, mechanism, software,
-                # phase, etc.) must retain their actual OWL type on export.
                 g = d.get("entity_group") or "other"
                 if g not in self.profile.groups or not self.profile.iri_for(g, d["ontology_class"]):
                     g = "application" if self.profile.iri_for("application", d["ontology_class"]) else "other"
@@ -433,9 +401,6 @@ class GraphBuilder:
                 local[d["id"]] = nid
                 self.edge(nid, "REPORTED_IN", paper_id)
 
-        # Provisional source assertions from the unified fact store are
-        # exported as claim *nodes* only in the candidate graph. This is an
-        # administrative citation edge, never a fabricated OWL predicate.
         for fact in resolved.get('fact_store', {}).get('facts', []):
             if fact.get('fact_type') != 'source_assertion':
                 continue
@@ -458,7 +423,6 @@ class GraphBuilder:
             self.edge(nid, 'CANDIDATE_REPORTED_IN', paper_id, paper_id=paper_id,
                       status=validation['graph_status'], verified=False)
 
-        # parameters (need their parent step to exist)
         for it in items:
             if it["kind"] == "parameter" and it.get("parent_id") in local:
                 d = it["data"]
@@ -470,7 +434,6 @@ class GraphBuilder:
                 local[d["id"]] = nid
                 self.edge(local[it["parent_id"]], "HAS_PARAMETER", nid, paper_id=paper_id)
 
-        # structural edges from passes 1-2
         for it in items:
             d, k = it["data"], it["kind"]
             me = local.get(d.get("id"))
@@ -519,7 +482,6 @@ class GraphBuilder:
                 if p:
                     self.edge(me, "MEASURES", p, paper_id=paper_id)
 
-        # pass-3 relations
         for it in items:
             if it["kind"] != "relation":
                 continue
@@ -533,9 +495,8 @@ class GraphBuilder:
                           trend=d.get("trend"), scope=d.get("scope"), polarity=d.get("polarity"),
                           support_type=d.get("support_type"), evidence=_ev(it), verified=False)
 
-    # -- writers ------------------------------------------------------------------
     def prune_unused_classes(self):
-        """Keep only ontology classes that are used (plus their ancestors), for a lighter graph."""
+        """Keep only the ontology classes that are used (and their parents)."""
         used = {e["target"] for e in self.edges if e["type"] in ("INSTANCE_OF", "USES_TECHNIQUE", "MEASURES")}
         used |= {e["target"] for e in self.edges if self.nodes.get(e["target"], {}).get("label") == "OntologyClass"}
         keep = set(used)
@@ -545,12 +506,7 @@ class GraphBuilder:
         self.edges = [e for e in self.edges if e["source"] in self.nodes and e["target"] in self.nodes]
 
     def write(self, out_dir: Path) -> dict:
-        """Write nodes.jsonl and relationships.jsonl in Neo4j APOC JSON-lines export format.
-
-        Node record:  {"type": "node", "id": <kg_key>, "labels": [...], "properties": {...}}
-        Rel record:   {"type": "relationship", "id": "...", "label": TYPE, "start": {"id": ...},
-                       "end": {"id": ...}, "properties": {...}}
-        Every node carries the KGNode label and a unique kg_key property.
+        """Write nodes.jsonl and relationships.jsonl in APOC JSON-lines format. Every node gets KGNode and a kg_key.
         """
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -581,7 +537,7 @@ class GraphBuilder:
         return {"nodes": len(self.nodes), "relationships": len(self.edges), "dir": str(out_dir)}
 
     def write_turtle(self, path: Path, base="http://example.org/matsci-kg/"):
-        """RDF export typed by your ontology's class IRIs (importable with Neo4j neosemantics too)."""
+        """RDF export using the ontology's class IRIs."""
         import rdflib
         from rdflib import Literal, Namespace, URIRef
         from rdflib.namespace import RDF, RDFS, XSD
@@ -622,8 +578,6 @@ class GraphBuilder:
             else:
                 p = URIRef(e["ontology_property"]) if e.get("ontology_property") else KG[e["type"].lower()]
                 g.add((s, p, o))
-                # Keep edge-level source evidence and review status in RDF, not
-                # just the JSONL export. Standard RDF reification is queryable by n10s.
                 if any(e.get(k) is not None for k in ("evidence", "status", "paper_id", "confidence")):
                     import hashlib
                     sig = json.dumps({"s": e["source"], "p": str(p), "o": e["target"],
@@ -693,7 +647,7 @@ def write_review_queue(resolved_by_paper: dict, path: Path, links: dict | None =
                 "page": None, "quote": None, "anchor": None,
                 "reviewer_decision": "", "reviewer_comment": "",
             })
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:  # utf-8-sig opens cleanly in Excel
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ["paper_id"])
         w.writeheader()
         w.writerows(rows)

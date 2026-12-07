@@ -1,7 +1,6 @@
-"""Independent, human-optional post-LLM mapping manifest and manual override overlay.
+"""Mapping review after the model step, with optional manual overrides.
 
-The source package and provider outputs are immutable. Only mapping_decisions.json
-is human editable; the output manifest is a deterministic derived audit.
+Only mapping_decisions.json is meant to be edited by hand; the rest is generated.
 """
 from __future__ import annotations
 
@@ -49,10 +48,9 @@ def _atomic_save(path: Path, value: dict):
 
 def set_mapping_override(path: Path, manifest_item: dict, selected_iri: str,
                          resolver, *, note: str = '') -> dict:
-    """Explicit reviewer action. Reject unsupported IRIs, wrong groups and stale inputs.
+    """Record a reviewer's choice. Rejects bad IRIs, wrong groups and stale inputs.
 
-    Do not call this from a pipeline stage. Caller must display the original
-    evidence and choose an active IRI; selection is never inferred by an LLM.
+    Don't call this from the pipeline; a person has to pick the IRI after seeing the evidence.
     """
     role = manifest_item.get('role')
     group = manifest_item.get('group')
@@ -78,7 +76,7 @@ def set_mapping_override(path: Path, manifest_item: dict, selected_iri: str,
 
 
 def apply_mapping_overrides(resolved: dict, decisions: dict, resolver, structure: dict) -> dict:
-    """Apply only source-current active-class overrides to a *copy* of resolved data."""
+    """Apply manual overrides that still match the source, on a copy of the data."""
     result = deepcopy(resolved)
     by_report = {(r.get('id'), r.get('role')): r for r in result.get('ontology_resolution', [])}
     applied, skipped = [], []
@@ -113,7 +111,7 @@ def apply_mapping_overrides(resolved: dict, decisions: dict, resolver, structure
 
 def build_post_llm_manifest(validated: dict, resolved: dict, structure: dict, resolver,
                             decisions: dict | None = None, old_manifest: dict | None = None) -> dict:
-    """Read-only machine mapping audit, with stable IDs and per-mapping dependencies."""
+    """Read-only mapping audit with stable IDs and dependencies."""
     decisions_by_id = {d['mapping_id']: d for d in (decisions or {}).get('decisions', [])}
     validation_by_id = {item.get('id'): item for item in validated.get('items', [])}
     mappings = []
@@ -162,8 +160,6 @@ def build_post_llm_manifest(validated: dict, resolved: dict, structure: dict, re
         }
         item.update(rank_mapping(item))
         mappings.append(item)
-    # Review by DISTINCT scientific term / ontology neighborhood, not one row
-    # per repeated sentence. The full per-record audit remains in mappings.
     groups = {}
     for row in mappings:
         if row['review_status'] == 'not_required':

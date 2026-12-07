@@ -1,9 +1,8 @@
-"""Open vocabulary and typed retrieval hints; never OWL equivalence assertions."""
+"""Open vocabulary and search hints. Never claims two things are the same OWL class."""
 from collections import defaultdict
 from ..ontology_hierarchy import norm, preferred_annotations
 from ..scientific_event_frames import stable_id
 from ..scientific_formula import parse_formula
-# Atomic-number ordered symbols; class IRIs are checked against the actual index.
 SYMBOLS="H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og".split()
 ATOMIC_NUMBERS={s:i+1 for i,s in enumerate(SYMBOLS)}
 CHEM="https://w3id.org/matsci/ontology/chemistry/"
@@ -32,7 +31,6 @@ class ConceptRegistry:
         purpose=('mapping_candidate' if relation in ('label_match','elemental_substance_candidate') else 'reference' if relation in ('element_reference','constituent_element_reference') else 'context_hint' if relation in ('broader_label_hint','search_hint') else 'discovery_only')
         return dict(iri=iri,labels=preferred_annotations(row,'labels'),definitions=preferred_annotations(row,'definitions',limit=1),relation=relation,score=score,compatibility=self.compatible(iri,category),path=path,status='candidate',purpose=purpose)
     def register(self,label,category,evidence=()):
-        # Case-sensitive formula identity, normalized process/property vocabulary.
         key=label if category=='Material' else norm(label)
         cid=stable_id('CON7_',category,key)
         if cid in self.concepts:
@@ -60,17 +58,15 @@ class ConceptRegistry:
         if category=='Material' and label in ATOMIC_NUMBERS:
             composition={'original':label,'normalized':label,'elements':[label],'symbolic':False,'variables':[],'terms':[[{'kind':'element','symbol':label,'coefficient':'1'}]]}
         if composition:
-            # Formula constituents are search links, not equivalence of a compound and an element.
             element_only=label in ATOMIC_NUMBERS
             for sym in composition['elements']:
                 z=ATOMIC_NUMBERS[sym]; atom=f'{CHEM}element/Z{z:03d}'; substance=f'{CHEM}elemental-substance/Z{z:03d}'
                 if element_only:
-                    ranked=[] # an elemental symbol is case-sensitive, not a word-overlap query
+                    ranked=[]
                     if substance in self.index.classes:ranked.append(self.describe(substance,'elemental_substance_candidate',.98,category,[substance]))
                 else:
                     ranked=[a for a in ranked if a['relation']!='lexical_related']
                 if atom in self.index.classes:ranked.append(self.describe(atom,'element_reference' if element_only else 'constituent_element_reference',.9,category,[atom]))
-        # De-duplicate by IRI without erasing the stronger typed association.
         best_by_iri={}
         for a in ranked:
             if a['iri'] not in best_by_iri or a['score']>best_by_iri[a['iri']]['score']:best_by_iri[a['iri']]=a
@@ -85,7 +81,7 @@ class ConceptRegistry:
             if iri not in found or score>found[iri]['score']:found[iri]=self.describe(iri,relation,score,cat,path)
         for a in c['alignments']:
             i=a['iri'];score=a['score'];add(i,a['relation'],score,[i])
-            if score<0.6 or a['relation'] in ('element_reference','constituent_element_reference'):continue # no isotope expansion from composition
+            if score<0.6 or a['relation'] in ('element_reference','constituent_element_reference'):continue
             row=self.index.classes[i]
             for eq in row.get('equivalent',[]):add(eq,'asserted_equivalent',score*.95,[i,eq])
             for child in sorted(self.children[i]):add(child,'asserted_subclass',score*.8,[i,child])
@@ -97,7 +93,7 @@ class ConceptRegistry:
         return sorted(found.values(),key=lambda x:(-x['score'],x['iri']))[:limit]
 
 def merge_registries(models):
-    """Aggregate provisional concepts by stable ID without conflating paper evidence IDs."""
+    """Group tentative concepts by ID without mixing up evidence from different papers."""
     from copy import deepcopy
     result={};hashes={m['ontology_sha256'] for m in models}
     if len(hashes)>1:raise ValueError('Cannot merge registries from different OWL sources')

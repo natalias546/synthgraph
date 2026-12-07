@@ -1,8 +1,7 @@
-"""Single paper-local fact store linking deterministic, LLM and evidence records.
+"""One fact store per paper, linking the rule-based, model and evidence records.
 
-Canonical graph eligibility is unchanged: only pre-existing auto_accepted
-validated items are eligible. Source assertions are candidate-only, even if an
-algorithm extracted them without an LLM. No API or ontology mutation occurs.
+Only auto-accepted items can go in the main graph. Source claims are always candidates, even if the
+rules found them without a model.
 """
 from __future__ import annotations
 
@@ -62,9 +61,6 @@ def _anchors(item):
 
 
 def _fields(data, evidence, method):
-    # Each preserved source field has an explicit, queryable evidence mapping.
-    # A field may still be inferred from a combined source; do not claim that
-    # it has a more precise span than is actually available.
     excluded = {'evidence', 'review_status'}
     return {name: {'method': method, 'evidence_sentence_ids': sorted({sid
                      for a in evidence for sid in a.get('evidence_sentence_ids', [])}),
@@ -77,11 +73,9 @@ def _fields(data, evidence, method):
 def build_unified_fact_store(paper_id: str, resolved: dict, *, registry=None,
                              structure=None, context_output=None,
                              approved_evidence_ids=None) -> dict:
-    """Build a single fact list, including otherwise-unmapped source claims.
+    """Build one list of facts, including source claims that didn't map to anything.
 
-    A source clause matching an already validated fact's evidence and semantic
-    kind becomes a provenance link on that fact, not a duplicate assertion.
-    Other clauses remain provisional independently searchable facts.
+    A clause that matches a validated fact's evidence becomes a source link on it instead of a duplicate.
     """
     registry = registry or {}
     structure = structure or {}

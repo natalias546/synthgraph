@@ -1,8 +1,6 @@
-"""Deterministic, evidence-first scientific statements (no LLM and no ontology mutation).
+"""Rule-based scientific statements (no model calls, no ontology changes).
 
-Statements are *propositions*, not verified scientific truths. A literal source
-sentence is kept intact. Subject and object labels are for human review; their
-internal IDs are stable provenance references, not the semantic display.
+Statements are claims, not verified facts. The original sentence is always kept.
 """
 from __future__ import annotations
 
@@ -41,7 +39,7 @@ def _label(kind: str, row: dict) -> str:
 
 
 def _evidence(eids: list[str], by_eid: dict) -> list[dict]:
-    """Evidence items refer to immutable verbatim semantic sentence spans."""
+    """Evidence points to the exact original sentence."""
     return [{"evidence_id": eid, "paragraph_id": e.get("paragraph_id"),
              "page": e.get("page"), "full_sentence": e.get("sentence", ""),
              "span_start": e.get("span_start"), "span_end": e.get("span_end")}
@@ -76,10 +74,9 @@ def _semantics(sentence: str, kind: str) -> dict:
 
 
 def _safe_spo(sentence: str, semantics: dict) -> tuple[dict, dict, dict]:
-    """Conservative lexical splitting; unresolved endpoints are visibly tentative.
+    """Simple splitting of a sentence into parts. Unclear subjects are marked tentative.
 
-    For source prose lacking unique entities, do not invent a subject or map an
-    OWL predicate. The complete sentence remains the authoritative evidence.
+    We don't make up a subject or a relation; the full sentence is still the evidence.
     """
     hits = []
     for name, pattern in RELATION_RULES:
@@ -92,8 +89,6 @@ def _safe_spo(sentence: str, semantics: dict) -> tuple[dict, dict, dict]:
                 {"id": None, "label": "Unresolved object", "status": "unresolved"})
     start, end, name, phrase = hits[0]
     left, right = sentence[:start].strip(" ,;:."), sentence[end:].strip(" ,;:.")
-    # Clause splitting is NOT an ontology/endpoint assertion; a sentence may
-    # mention several entities and require a proper semantic clarification.
     return ({"id": None, "label": left or "Unresolved subject", "status": "lexical_candidate" if left else "unresolved"},
             {"semantic_relation": name, "label": pretty(phrase),
              "ontology_iri": None, "status": "lexical_candidate"},
@@ -102,13 +97,10 @@ def _safe_spo(sentence: str, semantics: dict) -> tuple[dict, dict, dict]:
 
 def build_preflight_statements(paper_id: str, structure: dict, registry: dict, *,
                                allowed_evidence_ids=None, resolver=None) -> dict:
-    """Create readable, provenance-linked statement records from deterministic data.
+    """Build readable statement records linked to their sources.
 
-    Unknown mappings and ambiguous subject/object roles remain provisional. The
-    function never triggers an LLM or treats literal quote matching as proof.
+    Unknown mappings stay tentative. No model calls.
     """
-    # Build the source-grounded graph FIRST; legacy statement templates are
-    # compatibility/review projections of the same extraction evidence.
     from .scientific_semantic_graph import build_scientific_semantic_graph
     semantic_graph = build_scientific_semantic_graph(
         paper_id, structure, registry, resolver, allowed_evidence_ids=allowed_evidence_ids)
@@ -140,8 +132,6 @@ def build_preflight_statements(paper_id: str, structure: dict, registry: dict, *
         ev = _evidence(evidence_ids, by_eid)
         if not ev:
             return
-        # Idempotent when new source assertion IDs overlap or a registry record
-        # is repeated. The fingerprint contains the source grounding.
         uid = stable_id(kind, source_record_id, tuple(x["evidence_id"] for x in ev))
         if uid in seen:
             return
@@ -266,12 +256,9 @@ def build_preflight_statements(paper_id: str, structure: dict, registry: dict, *
             continue
         clause = str(claim.get("clause") or "").strip()
         if not clause or not all(clause in by_eid[i].get("sentence", "") for i in eids):
-            # A nonliteral claim cannot be automatically accepted as grounded.
             continue
         sem = _semantics(clause, claim.get("claim_kind", "source_claim"))
         sub, pred, obj = _safe_spo(clause, sem)
-        # Exact material mentions can replace vague lexical subjects, but a
-        # paragraph mentioning multiple materials is intentionally unresolved.
         if not sub.get('id'):
             materials = [e for e in rows if e['kind'] == 'material' and
                          re.search(r'(?<![A-Za-z0-9])' + re.escape(str(e['source_record'].get('formula') or e['label']))
@@ -285,8 +272,6 @@ def build_preflight_statements(paper_id: str, structure: dict, registry: dict, *
             raw=claim, assertion={**sem, "origin": claim.get("claim_origin") or sem["origin"]},
             relation_parsing=sem.get('relation_parsing'))
 
-    # Preflight ambiguity IDs are linked to SOURCE sentences, not invented
-    # semantic subject IDs. One question can concern several statements.
     questions = []
     for q in registry.get("context_questions", registry.get("ambiguities", [])):
         ev_id = q.get("evidence_id")

@@ -1,14 +1,13 @@
-"""Sanity checks on saved outputs: data/extractions/<paper_id>/{ingest,structure,observations}.json.
+"""Sanity checks on saved outputs (ingest, structure and observations).
 
-Errors mean the output is broken (missing files or fields, duplicate IDs, text lost when
-splitting a paragraph across pages); warnings are quality flags worth a look (no abstract,
-pages with no observations, garbled glyphs). Run after the pipeline, before the LLM step:
+Errors mean something is broken (missing files or fields, duplicate IDs, lost text). Warnings are
+worth a look (no abstract, empty pages, garbled characters).
 
     python -m src.pipeline.check_outputs                  # every paper
     python -m src.pipeline.check_outputs QM039 QM056      # some papers
-    python -m src.pipeline.check_outputs --dir other/out  # another outputs folder
+    python -m src.pipeline.check_outputs --dir other/out  # another folder
 
-Exits 1 if any paper has errors. From a notebook: check_all(cfg.outputs_dir).
+Exits with 1 if any paper has errors. From a notebook: check_all(cfg.outputs_dir).
 """
 from __future__ import annotations
 
@@ -20,13 +19,13 @@ from pathlib import Path
 if __package__:
     from .io_utils import read_json
     from .observations import REQUIRED
-else:  # run as a file (python src/pipeline/check_outputs.py), not with -m from the project root
+else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from src.pipeline.io_utils import read_json
     from src.pipeline.observations import REQUIRED
 
-GARBLED = re.compile(r"�|\(cid:\d+\)|[-]")  # replacement char, unmapped glyph, private use
-OTHER_SHARE = 0.4  # warn when more than this share of observations sit in "other" sections
+GARBLED = re.compile(r"�|\(cid:\d+\)|[-]")
+OTHER_SHARE = 0.4
 
 
 def _alnum(t: str) -> str:
@@ -34,7 +33,7 @@ def _alnum(t: str) -> str:
 
 
 def check_paper(d: Path) -> dict:
-    """Return {"paper_id", "errors": [...], "warnings": [...], "stats": {...}} for one output folder."""
+    """Check one paper's output folder and return its errors, warnings and stats."""
     errors, warnings, stats = [], [], {}
     res = {"paper_id": d.name, "errors": errors, "warnings": warnings, "stats": stats}
     files = {}
@@ -51,7 +50,6 @@ def check_paper(d: Path) -> dict:
         return res
     st, obs = files["structure"], files["observations"]
 
-    # --- observations: the shape the LLM notebooks rely on
     stats["observations"] = len(obs)
     if not obs:
         errors.append("observations.json is empty")
@@ -75,7 +73,6 @@ def check_paper(d: Path) -> dict:
     if sum(o.get("kind") == "title" or str(o.get("text", "")).casefold() == st.get("title", "").casefold() for o in obs) > 1:
         warnings.append("title appears more than once")
 
-    # --- structure: paragraphs belong to known sections; page splits keep all the text
     section_ids = {s["id"] for s in st["sections"]}
     orphans = [p["id"] for p in st["paragraphs"] if p["section_id"] not in section_ids]
     if orphans:
@@ -87,7 +84,6 @@ def check_paper(d: Path) -> dict:
         if abs(len(whole) - len(parts)) > 0.05 * len(whole):
             errors.append(f"{p['id']}: page pieces have {len(parts)} chars, paragraph has {len(whole)}")
 
-    # --- quality flags
     if not st.get("title"):
         warnings.append("no title")
     roles = {o.get("role") for o in obs}
@@ -119,7 +115,7 @@ def check_all(outputs_dir: Path, papers=None) -> list[dict]:
 
 
 def report(results: list[dict], show_warnings: bool = True) -> int:
-    """Print a per-paper report; return the number of papers with errors."""
+    """Print a report per paper and return how many had errors."""
     bad = 0
     for r in results:
         status = "FAIL" if r["errors"] else ("warn" if r["warnings"] else "ok")

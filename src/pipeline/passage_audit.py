@@ -1,4 +1,4 @@
-"""Evidence-first passage audit. A selected passage can be reviewed without a binding."""
+"""Review a selected passage on its own, even without a binding."""
 import json
 import math
 import re

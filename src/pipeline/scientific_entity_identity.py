@@ -1,9 +1,7 @@
-"""Conservative, paper-independent scientific entity identity and role clues.
+"""Simple clues about what an entity is and what role it plays.
 
-Chemical formulas are verified against the periodic table; a string with digits
-is not necessarily a formula. Product/instrument references remain document-local
-source entities, never implicitly chemical compositions or measurement samples.
-No ontology mutation or external network access.
+Formulas are checked against the periodic table, since not every string with digits is a formula.
+Products and instruments are never treated as samples.
 """
 from __future__ import annotations
 
@@ -13,7 +11,6 @@ from .scientific_entity_identity_elements import ELEMENTS
 
 FORMULA_TOKEN = re.compile(r'(?:[A-Z][a-z]?\d*(?:\.\d+)?){2,12}$')
 FORMULA_PART = re.compile(r'([A-Z][a-z]?)(\d*(?:\.\d+)?)')
-# Surface cues describe semantic roles, not a paper, sample, or supplier.
 PRODUCT_CONTEXT = re.compile(r'\b(?:epox(?:y|ies)|adhesive|resin|paste|glue|cement|'
                              r'contact\s+material|silver\s+paste|conductive\s+ink)\b', re.I)
 INSTRUMENT_CONTEXT = re.compile(r'\b(?:spectrometer|instrument|analy[sz]er|microscope|'
@@ -26,10 +23,7 @@ CITATION_CONTEXT = re.compile(r'\b(?:previously\s+reported|prior\s+(?:study|work
 
 
 def chemical_formula(token: str) -> bool:
-    """Recognize fixed and symbolic multielement chemical formulas.
-
-    This is syntax validation only, not chemical plausibility or identity.
-    """
+    """Recognize fixed and symbolic multi-element formulas. Only checks the syntax."""
     from .scientific_formula import parse_formula
     return parse_formula(token) is not None
 
@@ -53,7 +47,7 @@ def mention_role(token: str, sentence: str) -> dict:
 
 
 def extract_product_mentions(sentence: str) -> list[dict]:
-    """Products are reportable entities but cannot become chemical samples."""
+    """Products can be reported but can't become samples."""
     result = []
     for hit in PRODUCT_MENTION.finditer(str(sentence or '')):
         label = hit.group(0)

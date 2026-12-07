@@ -1,8 +1,7 @@
-"""Deterministic, evidence-preserving Pass 1 / Pass 2 registry for algorithmic mode.
+"""Rule-based pass 1 and pass 2 for algorithmic mode.
 
-No ontology class assignments or LLM calls are made here. A candidate is NOT
-an endorsed scientific fact. Any ambiguous association is retained explicitly
-for downstream contextual extraction and human review.
+No ontology classes and no model calls. Candidates aren't confirmed facts, and anything ambiguous
+is kept so it can be looked at later.
 """
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ from .scientific_role_parser import parse_measurement_sentence, interpret_measur
 from .ontology_semantic_index import OntologySemanticIndex
 from .scientific_entity_identity import chemical_formula, extract_product_mentions, source_context
 
-# Do not confuse formulas with English abbreviations or units.
 _FORMULA = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\d*(?:\.\d+)?){2,9}(?![A-Za-z])")
 _SPACED_FORMULA = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\s*\d+(?:\.\d+)?\s*){2,9}(?![A-Za-z])")
 _SPECIMEN = re.compile(r"\b(?:single[ -]crystals?|polycrystalline\s+(?:samples?|pellets?)|thin\s+films?|"
@@ -42,7 +40,7 @@ def _id(prefix: str, *args) -> str:
 
 
 def _ev(e: dict, quote: str | None = None) -> list[dict]:
-    """Evidence quotes must always be literal substrings of the source."""
+    """Quotes always have to be exact pieces of the source."""
     s = e.get("sentence", "")
     if quote is None:
         words = list(re.finditer(r"\S+", s))
@@ -53,7 +51,7 @@ def _ev(e: dict, quote: str | None = None) -> list[dict]:
 
 
 def _source_quantities(e: dict) -> list[dict]:
-    """Do not treat the '2 S' in Ni 3 In 2 S 2 as two siemens."""
+    """Don't read the '2 S' in Ni 3 In 2 S 2 as two siemens."""
     text = e.get('sentence', '')
     formula_spans = [(m.start(), m.end()) for rx in (_FORMULA, _SPACED_FORMULA)
                      for m in rx.finditer(text)]
@@ -67,14 +65,10 @@ def _source_quantities(e: dict) -> list[dict]:
     return found
 
 
-
-
 def _formula_mentions(sentence: str) -> list[tuple[str, int, int]]:
-    """Normalize contiguous and inter-element spaced formulas to one identity.
+    """Turn formulas with or without spaces into one form.
 
-    Only periodic-table-valid multi-element formulae are included. Overlapping
-    spans from different recognizers collapse; citations/products remain
-    context annotations, never assertions about current specimens.
+    Only real multi-element formulas count. Formulas in citations or product names are kept as context, not as samples.
     """
     found = {}
     for rx in (_FORMULA, _SPACED_FORMULA):
@@ -112,10 +106,9 @@ def _contextual_problem(issues: list, e: dict, reason: str, candidates=None, pri
 
 
 def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection: dict, resolver=None) -> dict:
-    """Return pass1/pass2-shaped registries and explicit source-grounded ambiguities.
+    """Build the pass 1/pass 2 registries and the list of open ambiguities.
 
-    No broad text generation; no OWL IRI/class inference. Explicit source
-    exclusions apply BEFORE constructing any registry record.
+    No text generation and no ontology classes. Excluded sentences are dropped first.
     """
     extracted = {e["id"] for e in selection.get("extract", [])}
     if selection.get("full_paper"):
@@ -153,8 +146,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                     'evidence': _ev(e), 'ontology_class': 'OTHER',
                     'candidate_status': 'product_role_source_grounded',
                     'extraction_method': 'contextual_product_recognition'})
-        # Formula recognition only, without assigning a formula to a nearby
-        # citation or another paper's material as a verified current specimen.
         mentions = _formula_mentions(txt)
         formula_hits = list(dict.fromkeys(f for f, _, _ in mentions))
         mentioned_formulas[e['id']] = formula_hits
@@ -179,7 +170,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                 continue
             formula = near[0]
             material_id = materials.get(normalize(formula).replace(" ", ""))
-            # Distinct explicit treatment identifiers should not collapse.
             window = txt[max(0, specimen.start()-65):specimen.end()+100]
             state = re.search(r"\b(?:as[- ]grown|as[- ]prepared|annealed|untreated|treated|sample\s+[A-Z0-9]+)\b", window, re.I)
             state_name = state.group().lower() if state else "unspecified_state"
@@ -201,7 +191,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                 _contextual_problem(issues, e, "multiple possible specimen states for the same material", [formula], "high")
     for e in evidence:
         txt = e.get("sentence", "")
-        # Only true experimental/manufacturing verbs, not standalone OWL group assignments.
         if e.get("section_role") == "methods":
             process = _PROCESS.search(txt)
             if process:
@@ -232,8 +221,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
                     "polarity": "reported", "evidence": _ev(e), "confidence": 0.55,
                     "extraction_method": "method_verb_and_local_conditions"})
 
-    # Explicit measurement candidates: a detectable quantity and a locally
-    # supported property mention. Quantity-only sentences remain unresolved.
     for e in evidence:
         txt = e.get("sentence", "")
         qs = _source_quantities(e)
@@ -246,9 +233,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             if term:
                 distinct.setdefault(normalize(term), (term, c))
         properties = list(distinct.values())
-        # First identify the OBSERVED property from scientific event grammar.
-        # Control quantities (applied field, temperature) must not displace an
-        # observable explicitly named by a curve/measurement notation.
         interpretation = infer_measurement_property(txt, [p for p, _ in properties])
         if interpretation['property'] and interpretation['confidence'] == 'supported':
             detected = interpretation['property']
@@ -263,7 +247,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         if not qs:
             continue
         if not properties:
-            # An isolated condition/parameter must not be invented as a measurement.
             if "result" in e.get("scientific_roles", []):
                 _contextual_problem(issues, e, "quantity with no explicit linked measured property",
                                     [q["text"] for q in qs], "high")
@@ -276,10 +259,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         if len(techniques) > 1:
             _contextual_problem(issues, e, "more than one possible technique",
                                 [t for t, _ in techniques], "high")
-        # Bottom-up scientific roles: physical dimensions alone do not establish
-        # whether a value is measured, controlled, fitted, or mathematical.
-        # The ontology group was already checked above; semantic roles must now
-        # support the association independently of proximity.
         event = interpret_measurement_event(txt, qs, candidate_properties=[prop],
                                             ontology_index=ontology_index)
         parsed = {
@@ -291,8 +270,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
         }
         values = parsed['results']
         if not values:
-            # Preserve the measurement event and its exact source even if the
-            # sentence reports conditions/protocols without a numeric result.
             if parsed['settings'] or parsed['fitted_parameters']:
                 p2['measurement_events'].append({
                     'id': 'EV' + str(len(p2['measurement_events'])+1),
@@ -326,8 +303,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             _contextual_problem(issues, e, "publication attribution ambiguous or mixed", sorted(origins), "high")
         if re.search(r"\b(?:our|we|this work|present study)\b", txt, re.I) and re.search(
                 r"\b(?:previously|earlier|reported by|prior work|literature)\b", txt, re.I):
-            # Mixed-origin sentences are not safe as individual numeric findings
-            # without grammatical attribution of the particular value.
             origin = "unclear"
             _contextual_problem(issues, e, "same sentence contains current and cited study results",
                                 [prop, q["text"]], "high")
@@ -369,8 +344,6 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             "extraction_method": "local_property_quantity_candidate",
             "candidate_status": "provisional_not_verified"})
 
-    # Preserve OWL mismatch and cross-claim ambiguity candidates, but never
-    # route a generic stopword as an unresolved physical measurement.
     for e in evidence:
         terms = [c for c in candidates_by_evidence[e["id"]]
                  if c.get("match_status") != "exact_match"]
@@ -385,15 +358,12 @@ def build_algorithmic_registry(structure: dict, candidate_stage: dict, selection
             if e:
                 _contextual_problem(issues, e, "unresolved assertion provenance or comparison scope",
                                     [], "medium")
-    # Identical candidate associations collapse, but distinct reasons survive.
     issues = list({i["id"]: i for i in issues}.values())
     issues.sort(key=lambda i: (i["paragraph_id"], i["evidence_id"], i["reason"]))
     p1["unresolved_notes"] = [x["reason"] + " [" + x["evidence_id"] + "]" for x in issues
                               if "sample" in x["reason"] or "specimen" in x["reason"] or "process" in x["reason"]]
     p2["unresolved_notes"] = [x["reason"] + " [" + x["evidence_id"] + "]" for x in issues
                               if "property" in x["reason"] or "measurement" in x["reason"] or "quantity" in x["reason"]]
-    # Treat ontology-term ambiguities and assertion/context problems as
-    # separate typed objects; the source sentence stays in semantic_evidence.
     term_inventory = build_ontology_term_inventory(structure, candidate_stage, selection, resolver, p1, p2)
     by_eid = defaultdict(list)
     for item in term_inventory:

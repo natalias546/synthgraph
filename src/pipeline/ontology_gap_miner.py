@@ -1,6 +1,6 @@
-"""Local, conservative ontology alignment and repeatable gap clustering.
+"""Careful local ontology matching and grouping of gaps.
 
-Never creates a canonical OWL axiom or asserts a fuzzy match as equivalence.
+Never creates OWL axioms or treats a fuzzy match as the same thing.
 """
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ SEMANTIC_TO_PROFILE = {
 }
 
 
-# Internal schema roles are not a missing OWL vocabulary.  They are stored as
-# qualified statement nodes / literals by the RDF pre-flight writer.
 INTERNAL_RELATIONS = {
     "has_formula", "has_measurement", "has_fitted_parameter", "process_reported",
     "measurement_event_record", "product_mentioned",
@@ -28,16 +26,13 @@ INTERNAL_RELATIONS = {
 
 
 def align_preflight(preflight: dict, resolver) -> dict:
-    """Reuse the SAME resolver and ontology profile groups as later stages.
+    """Use the same resolver and groups as later steps.
 
-    Physical specimens/formulas are OWL individuals, not newly invented classes.
-    Source-only predicates do not acquire semantics from a label resemblance.
+    Samples and formulas are individuals, not new classes.
     """
     out = deepcopy(preflight)
     index = OntologySemanticIndex(resolver)
     for row in out.get('entities', []):
-        # Source RDF and the unified store must share typed record identities.
-        # Revalidate any preexisting record class against the active ontology.
         typed_iri = row.get('record_class_iri')
         cls = (index.ontology.classes.get(typed_iri) if index.ontology and typed_iri else None)
         if cls and not cls.deprecated:
@@ -47,8 +42,6 @@ def align_preflight(preflight: dict, resolver) -> dict:
             continue
         kind, term = row.get('kind'), row.get('label', '')
         profile_group = index.group_for(kind)
-        # Formula designations name material *individuals*.  A broad existing
-        # Material class is safe; an unverified exact material class is not.
         if kind in ('material', 'product'):
             match = index.broad_class('material')
             if match:
@@ -71,17 +64,12 @@ def align_preflight(preflight: dict, resolver) -> dict:
         obj = types.get(stmt.get('object', {}).get('id'))
         subj_kind = (subj or {}).get('kind', '')
         obj_kind = (obj or {}).get('kind', '')
-        # The record-level alignment path does not reuse legacy sample/property
-        # endpoint groups.  It checks the existing property's *actual* OWL
-        # domain/range plus the complete class hierarchy, for both endpoints.
         record = stmt.get('typed_record') or {}
         record_spec = index.verify_record_relation(rel,
             (subj or {}).get('record_class_iri'), (obj or {}).get('record_class_iri')) if record else None
         iri = (record_spec or {}).get('property_iri')
         if not iri:
             iri = index.registered_relation(rel, subj_kind, obj_kind) if subj and obj else None
-        # A registered predicate with compatible explicitly typed endpoints is
-        # necessary, but scientific validation can still reject the edge.
         if iri:
             pred.update({'ontology_iri': iri, 'status': 'mapped',
                          'alignment_method': ('existing_owl_record_and_verified_endpoints' if record_spec else 'registered_relation_and_typed_endpoints')})
@@ -111,10 +99,9 @@ def align_preflight(preflight: dict, resolver) -> dict:
 
 
 def cluster_gaps(preflight: dict, resolver=None) -> dict:
-    """Differentiate *missing vocabulary* from parsing / endpoint / schema issues.
+    """Tell real missing vocabulary apart from parsing or schema problems.
 
-    Includes all unresolved diagnostics; `is_ontology_gap=True` is required for
-    an entry to be treated as a genuine missing-vocabulary candidate.
+    Only entries with is_ontology_gap=True count as real gaps.
     """
     index = OntologySemanticIndex(resolver) if resolver is not None else None
     clusters = defaultdict(list)
@@ -182,7 +169,7 @@ def cluster_gaps(preflight: dict, resolver=None) -> dict:
 
 
 def resolution_audit(before: dict, after: dict, proposals: dict | None = None) -> dict:
-    """Report final residual gaps instead of misleading pre-LLM inventory."""
+    """Report the gaps that are left at the end."""
     remaining = {x['gap_id'] for x in after.get('gaps', [])}
     choices = {x['gap_id']:x for x in (proposals or {}).get('proposals', [])}
     rows=[]
@@ -200,7 +187,7 @@ def resolution_audit(before: dict, after: dict, proposals: dict | None = None) -
 
 
 def list_missing_ontology(gaps: dict) -> list[dict]:
-    """Notebook-ready rows: only actual missing-vocabulary possibilities."""
+    """Rows for the notebook: only real missing-vocabulary cases."""
     return [{k:g.get(k) for k in ('gap_id','gap_type','group','source_term',
                'occurrences','gap_reason','proposed_ontology_category',
                'proposed_parent_label','proposed_parent_iri','existing_candidates',
@@ -209,7 +196,7 @@ def list_missing_ontology(gaps: dict) -> list[dict]:
 
 
 def write_proposed_vocabulary(gaps: dict, path: Path, proposals: dict | None = None) -> int:
-    """Write SKOS candidate records, *not* new OWL classes/properties."""
+    """Write SKOS candidates, not new OWL classes."""
     from rdflib import Graph, Namespace, Literal, RDF
     from rdflib.namespace import SKOS, DCTERMS
     g = Graph()
@@ -239,7 +226,6 @@ def write_proposed_vocabulary(gaps: dict, path: Path, proposals: dict | None = N
             if proposal.get('proposed_definition'):
                 g.add((node, SKOS.definition, Literal(proposal['proposed_definition'])))
             if proposal.get('proposed_parent_iri'):
-                # Store proposed parent as annotation, never an OWL superclass axiom.
                 g.add((node, ns.proposedParentIRI, Literal(proposal['proposed_parent_iri'])))
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     g.serialize(destination=str(path), format="turtle")
@@ -247,15 +233,13 @@ def write_proposed_vocabulary(gaps: dict, path: Path, proposals: dict | None = N
 
 
 def aggregate_gaps(extractions_dir: Path, destination: Path) -> dict:
-    """Cross-paper gap memory assembled from saved local artifacts, no APIs."""
+    """Gap memory across papers, built from saved files. No API calls."""
     import json
     clusters = defaultdict(list)
     for path in sorted(Path(extractions_dir).glob('*/preflight/ontology_gaps.json')):
         record = json.loads(path.read_text(encoding='utf-8'))
         pid = path.parent.parent.name
         for gap in record.get('gaps', []):
-            # Cross-paper ontology memory must not learn a lexical parser failure
-            # or an internal statement field as if it were a missing OWL axiom.
             if not gap.get('is_ontology_gap', True):
                 continue
             key = (gap['gap_type'], gap['group'], gap['source_term'].casefold())
@@ -280,7 +264,7 @@ def aggregate_gaps(extractions_dir: Path, destination: Path) -> dict:
 
 
 def suggest_abbreviation_aliases(structure: dict) -> list[dict]:
-    """Candidate abbreviations from explicit `long phrase (ABC)` mentions only."""
+    """Possible abbreviations from `long phrase (ABC)` mentions only."""
     import re
     proposals = {}
     pattern = re.compile(r'([A-Za-z][A-Za-z\- ]{7,65})\s*\(([A-Z]{2,6})\)')
@@ -289,8 +273,6 @@ def suggest_abbreviation_aliases(structure: dict) -> list[dict]:
         for match in pattern.finditer(sentence):
             phrase, abbreviation = match.group(1).strip(), match.group(2)
             words = phrase.replace('-', ' ').split()
-            # Only standard last-N-word initials are safe candidates, and even
-            # then they are not automatically approved OWL equivalences.
             initials = ''.join(w[0].upper() for w in words[-len(abbreviation):])
             if initials != abbreviation:
                 continue

@@ -1,7 +1,6 @@
-"""Helpers for the publication structure notebook.
+"""Helper functions for the publication structure notebook.
 
-Moved from notebooks/scientific_publication_structure_worked_example.ipynb so the
-notebook only makes calls.
+Moved out of the notebook so it only has to call them.
 """
 
 import hashlib
@@ -17,14 +16,12 @@ import jsonschema
 import pdfplumber
 from IPython.display import HTML, JSON, display
 
-# Project root is one level up from src/.
 ROOT = Path(__file__).resolve().parent.parent
 PUBLICATIONS = ROOT / "data" / "publications" / "Publications"
 SCHEMA_PATH = ROOT / "notebooks" / "scientific_publication.schema.json"
 STRUCTURES = ROOT / "outputs" / "publication_structures"
 
 
-# Build the paths and fingerprint for one paper; every output path comes from its filename.
 def configure(pdf_name):
     pdf = PUBLICATIONS / pdf_name
     if not pdf.is_file():
@@ -38,9 +35,8 @@ def configure(pdf_name):
     }
 
 
-# Render a compact comparison table while escaping source text before inserting it into HTML.
 def show_table(rows, columns):
-    """Small dependency-free table; escape source text before rendering it."""
+    """Small HTML table. Source text is escaped first."""
     header = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
     body = "".join(
         "<tr>"
@@ -59,14 +55,12 @@ def show_table(rows, columns):
     )
 
 
-# Save and display the same complete stage result, with a direct Jupyter download link.
 def publish_json(path, value, label):
-    """Save and display the same complete object, with a Jupyter download link."""
+    """Save an object and show it with a download link."""
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
     assert json.loads(path.read_text(encoding="utf-8")) == value
-    # The download link only works for files inside the project folder.
     link = ""
     if path.is_relative_to(ROOT):
         href = "/files/" + path.relative_to(ROOT).as_posix()
@@ -77,7 +71,6 @@ def publish_json(path, value, label):
     return path
 
 
-# Construct the less-informed baseline directly from each PDF page.
 def flat_text(config):
     pdf_path = config["pdf"]
     with pdfplumber.open(pdf_path) as pdf:
@@ -98,7 +91,6 @@ def flat_text(config):
     return flat_document
 
 
-# Fail loudly when a page-text extraction looks unusable.
 def check_flat_text(flat_document, min_chars_per_page=200):
     if not isinstance(flat_document, dict):
         raise TypeError(
@@ -114,12 +106,6 @@ def check_flat_text(flat_document, min_chars_per_page=200):
         print(f"Warning: little or no text on pages {empty}")
 
 
-# ---------------------------------------------------------------------------
-# 4.1 Node construction and structural validation
-# ---------------------------------------------------------------------------
-
-
-# Create one schema element with an inclusive physical-page interval and child list.
 def node(identifier, role, start, end=None, **fields):
     return dict(
         id=identifier,
@@ -131,19 +117,16 @@ def node(identifier, role, start, end=None, **fields):
     )
 
 
-# Traverse the hierarchy in preorder so every element can be inspected uniformly.
 def walk(n):
     yield n
     for c in n["children"]:
         yield from walk(c)
 
 
-# Build an ID lookup for resolving parents, evidence links and replacement targets.
 def index(tree):
     return {n["id"]: n for n in walk(tree["document"])}
 
 
-# Propagate child page intervals upward so each container encloses its contents.
 def expand_ranges(n):
     for c in n["children"]:
         expand_ranges(c)
@@ -154,11 +137,9 @@ def expand_ranges(n):
         n["page_end"] = max([n["page_end"]] + [c["page_end"] for c in n["children"]])
 
 
-# Check the schema and mechanical invariants; this does not certify interpretation accuracy.
 def validate_structure(tree, schema):
     jsonschema.Draft202012Validator(schema).validate(tree)
 
-    # Track node IDs while checking page bounds, containment and geometry exclusion.
     seen = set()
 
     def visit(n, parent=None):
@@ -182,7 +163,6 @@ def validate_structure(tree, schema):
 
     visit(tree["document"])
 
-    # Check affiliation links after collecting the complete set of nodes.
     ids = index(tree)
     for n in ids.values():
         for aid in n.get("affiliation_ids", []):
@@ -197,31 +177,21 @@ def validate_structure(tree, schema):
     }
 
 
-# ---------------------------------------------------------------------------
-# 4.2 Lines, typography and reading order
-# ---------------------------------------------------------------------------
-
-
-# Group PDF characters into text lines while retaining their private geometric evidence.
 def char_line_records(chars):
     if not chars:
         return []
     from pdfplumber.utils import chars_to_textmap
 
-    # pdfplumber lists a ligature glyph ("ffi") once per letter; rebuilding text from
-    # those copies would print it three times ("diffiffifficult").
     chars = list({id(c): c for c in chars}.values())
     return chars_to_textmap(
         chars, layout=False, x_tolerance_ratio=0.15, y_tolerance=3
     ).extract_text_lines(strip=True, return_chars=True)
 
 
-# Return just the text when the caller does not need character-level evidence.
 def char_lines(chars):
     return [line["text"] for line in char_line_records(chars)]
 
 
-# Infer reading order within page bands, allowing both column text and spanning content.
 def ordered_page_lines(page, pno, body_font_size=None):
     remap_glyphs(page.chars)
     ordered = []
@@ -230,12 +200,8 @@ def ordered_page_lines(page, pno, body_font_size=None):
         "method": "local_geometry_fallback",
         "review_required": True,
     }
-    # Analyze separate vertical bands. Long horizontal rules often delimit a header,
-    # spanning table, or figure; one page-wide gutter can otherwise be dominated by table columns.
 
-    # Start local layout analysis from the PDF text and horizontal separators.
     raw_lines = page.extract_text_lines(layout=False, strip=True)
-    # PDF table rules can be stored as many adjoining short segments.
     rows = {}
     for edge in page.edges:
         if abs(edge.get("bottom", 0) - edge.get("top", 0)) <= 1:
@@ -262,7 +228,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
             boundaries.append(y)
     boundaries.append(float(page.height))
 
-    # Score plausible gutters using body-sized characters rather than small table text.
     candidates = [page.width * (0.30 + i * 0.01) for i in range(41)]
     content_size = (
         body_font_size
@@ -272,7 +237,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
     )
 
     def gap_support(line, split):
-        # Use body-size text for gutter voting so small table cells cannot dominate the body layout.
         chars = [
             c
             for c in line.get("chars", [])
@@ -291,7 +255,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
     order = 0
     band_layouts = []
 
-    # Process each vertical band independently; one page can mix different layouts.
     for low, high in zip(boundaries, boundaries[1:]):
         band = [
             line
@@ -300,7 +263,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
         ]
         if not band:
             continue
-        # Bibliographies often use a smaller font than the article body.
         band_sizes = Counter(
             round(c.get("size", 0), 1)
             for line in band
@@ -340,7 +302,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
             band_layouts.append("spanning_or_single")
             continue
 
-        # Buffer column lines and flush them before a spanning line interrupts the columns.
         pending_left = []
         pending_right = []
         had_span = False
@@ -360,7 +321,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
             chars = line.get("chars", [])
             left = [c for c in chars if (c["x0"] + c["x1"]) / 2 < split]
             right = [c for c in chars if (c["x0"] + c["x1"]) / 2 >= split]
-            # Test the actual character gap here, not the body-font voting subset.
             nonspace = [c for c in chars if c.get("text", "").strip()]
             l = [c for c in nonspace if c["x1"] <= split]
             r = [c for c in nonspace if c["x0"] >= split]
@@ -385,7 +345,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
         flush()
         band_layouts.append("mixed" if had_span else "two_column")
 
-    # Report the inferred layout and keep its uncertainty available to later stages.
     summary.update(
         layout=(
             "mixed"
@@ -408,8 +367,6 @@ def ordered_page_lines(page, pno, body_font_size=None):
     return ordered, summary
 
 
-# Adobe Symbol font encoding: byte code -> Unicode. Codes not listed print as themselves
-# (digits, most punctuation). Used for Symbol fonts that carry no Unicode mapping.
 SYMBOL_ENCODING = {
     0x22: "∀", 0x24: "∃", 0x27: "∋", 0x2A: "∗", 0x2D: "−", 0x40: "≅",
     0x41: "Α", 0x42: "Β", 0x43: "Χ", 0x44: "Δ", 0x45: "Ε", 0x46: "Φ", 0x47: "Γ",
@@ -431,8 +388,6 @@ SYMBOL_ENCODING = {
     0xEA: "[", 0xEB: "[", 0xF1: "⟩", 0xF2: "∫", 0xF9: "]", 0xFA: "]", 0xFB: "]",
 }
 
-# Maths fonts from the Advent typesetting system store symbols under Latin-1 codes.
-# Each entry was checked against the glyph printed on the page.
 ADVENT_GLYPHS = {
     "AdvMacMthSyN": {
         "ð": "(", "Þ": ")", "½": "[", "0": "′", "1": "∞", "j": "|", "i": "⟩",
@@ -444,12 +399,9 @@ ADVENT_GLYPHS = {
 }
 
 
-# Characters a Symbol font only produces when it has no Unicode map. Plausible ones
-# such as × ± ° µ are left alone, since a correctly decoded Symbol font yields them too.
 RAW_SYMBOL_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz^´»£¥¹¶Öåò¢")
 
 
-# Replace characters that a font stores under the wrong code with what is printed.
 def remap_glyphs(chars):
     for c in chars:
         name, text = c.get("fontname", "").split("+")[-1], c["text"]
@@ -463,20 +415,14 @@ def remap_glyphs(chars):
                 c["text"] = SYMBOL_ENCODING.get(code, text)
 
 
-# Repair text-layer defects that pdfplumber passes through unchanged.
 def clean_text(text):
     if "\x00" in text:
         text = repair_ligatures(text)
     if "(cid:" in text:
-        # A glyph without a Unicode mapping prints as "(cid:N)", often repeated because the
-        # PDF draws it several times. Show each as one replacement character instead.
         text = re.sub(r"(\(cid:\d+\))\1*", "�", text)
     return text
 
 
-# Fold subscript/superscript lines back into the line they belong to, so that
-# "Ni In" + "3" becomes "Ni3In". A script line is set in a clearly smaller font
-# and sits inside the height and width of a larger-font host line.
 def attach_scripts(lines):
     def size(line):
         sizes = sorted(c.get("size", 0) for c in line["chars"] if c.get("text", "").strip())
@@ -504,12 +450,9 @@ def attach_scripts(lines):
             h_size, (hx0, htop, hx1, hbottom) = info[id(host)]
             if not s_size or s_size > h_size * 0.85:
                 continue
-            # A script at the end of a line extends past it, so only its start must fall inside.
             if not hx0 - 2 <= sx0 <= hx1 + 2:
                 continue
             overlap = min(sbottom, hbottom) - max(stop, htop)
-            # Scripts sit almost entirely inside the host line; a tall sign such as an
-            # integral from an equation below only clips it.
             if overlap > 0.7 * (sbottom - stop) and overlap > best_overlap:
                 best, best_overlap = host, overlap
         if best is not None:
@@ -530,7 +473,6 @@ def attach_scripts(lines):
         if group:
             unique = {id(c): c for l in group for c in l["chars"]}
             chars = sorted(unique.values(), key=lambda c: c["x0"])
-            # Give every character the host's vertical position so they read as one line.
             first = group[0]["chars"][0]
             rebuilt = char_line_records(
                 [
@@ -552,8 +494,6 @@ def attach_scripts(lines):
 _WORDS = None
 
 
-# Some fonts map the fi/fl ligature glyphs to a NUL character ("signi\x00cant").
-# Pick the ligature that turns the word into a dictionary word; default to "fi".
 def repair_ligatures(text):
     global _WORDS
     if _WORDS is None:
@@ -574,16 +514,9 @@ def repair_ligatures(text):
     return re.sub(r"\w*\x00[\w\x00]*", fix, text)
 
 
-# ---------------------------------------------------------------------------
-# 4.3 First structural pass
-# ---------------------------------------------------------------------------
-
-
-# Learn the paper typography, propose heading roles, and construct the initial document hierarchy.
 def first_pass(pdf_path, ctx):
     from statistics import median
 
-    # Fingerprint the source and learn the dominant body size and font family.
     pages = []
     pdf_hash = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
     with pdfplumber.open(pdf_path) as pdf:
@@ -595,7 +528,6 @@ def first_pass(pdf_path, ctx):
                 if c.get("text", "").strip()
             ).most_common(1)[0][0]
             for page in pdf.pages
-            # A page can hold only whitespace characters, which leaves nothing to count.
             if any(c.get("text", "").strip() for c in page.chars)
         )
         body_size = sizes.most_common(1)[0][0] if sizes else 10
@@ -607,14 +539,12 @@ def first_pass(pdf_path, ctx):
         )
         body_family = families.most_common(1)[0][0] if families else ""
 
-        # Visit physical pages in order and remove duplicate PDF glyphs before analysis.
         for pno, page in enumerate(pdf.pages, 1):
             page = page.dedupe_chars(tolerance=1)
             ordered, layout = ordered_page_lines(page, pno, body_size)
             lines = []
             last_bottom = {}
 
-            # Measure each line: font, emphasis, spacing, reading flow and private bounds.
             for k, line in enumerate(ordered, 1):
                 lc = [c for c in line.get("chars", []) if c.get("text", "").strip()]
                 font_size = round(median(c.get("size", 0) for c in lc), 1) if lc else 0
@@ -658,7 +588,6 @@ def first_pass(pdf_path, ctx):
                 gap = top - last_bottom.get(flow, top)
                 last_bottom[flow] = bottom
                 text = line["text"].strip()
-                # A short, separate typographic unit, not inline emphasis, captions or author lists.
                 short = (
                     3 <= len(text) <= 125
                     and len(text.split()) <= 16
@@ -697,7 +626,6 @@ def first_pass(pdf_path, ctx):
                     and supported
                 )
 
-                # Retain observations and features so later decisions can be traced to source lines.
                 item = {
                     "id": f"p{pno}_l{k}",
                     "page": pno,
@@ -737,7 +665,6 @@ def first_pass(pdf_path, ctx):
                     "layout": layout,
                 }
             )
-    # Alignment is relative to the observed flow's prose extent, not fixed page coordinates.
     for page in pages:
         for flow in {l["flow"] for l in page["lines"]}:
             members = [l for l in page["lines"] if l["flow"] == flow]
@@ -774,7 +701,6 @@ def first_pass(pdf_path, ctx):
                 ):
                     l["heading_typography"] = True
 
-    # Keep repeated running headers/footers outside scientific sections; retain their text for review.
     def furniture_key(text):
         return re.sub(r"[\W\d_]+", "", text.casefold())
 
@@ -791,7 +717,6 @@ def first_pass(pdf_path, ctx):
         if line["margin_candidate"]
         and repeated[furniture_key(line["text"])] >= max(3, total * 0.2)
     }
-    # These are generic schema roles, not a paper-specific section inventory.
     special = {
         "abstract": ("abstract", "front"),
         "keywords": ("keywords", "front"),
@@ -808,7 +733,6 @@ def first_pass(pdf_path, ctx):
         "declarations": ("section", "back"),
     }
 
-    # Propose standard roles or numbered headings; typography remains supporting evidence.
     candidates = {}
     for page in pages:
         for line in page["lines"]:
@@ -854,7 +778,6 @@ def first_pass(pdf_path, ctx):
                     "continuation_only": text[0].islower(),
                 }
 
-    # Infer levels for unnumbered headings from relative font sizes.
     styles = sorted(
         {
             line["font_size"]
@@ -874,7 +797,6 @@ def first_pass(pdf_path, ctx):
                     depth=depth,
                 )
 
-    # Create the front/body/back scaffold before placing recognized elements.
     article = node("article", "article", 1, total)
     front, body, back = (
         node("front", "front_matter", 1),
@@ -901,7 +823,6 @@ def first_pass(pdf_path, ctx):
             )
         )
 
-    # Maintain a heading stack; preserve unclassified runs beneath the current context.
     stack = []
     context = body
     current_container = "body"
@@ -915,7 +836,6 @@ def first_pass(pdf_path, ctx):
             if not pending:
                 return
             bundle_count += 1
-            # References/keywords have restricted child types. Preserve unclassified content beside them.
             holder = (
                 context
                 if context["type"]
@@ -972,7 +892,6 @@ def first_pass(pdf_path, ctx):
                 )
                 continue
             candidate = candidates.get(line["id"])
-            # Join consecutive heading lines only when typography, flow and tight line spacing match.
             if (
                 candidate
                 and prior_heading
@@ -993,12 +912,10 @@ def first_pass(pdf_path, ctx):
                     recognized.add(line["id"])
                     continue
             if candidate and candidate.get("continuation_only"):
-                # An isolated lowercase fragment may be a missed wrap, not a standalone heading.
                 pending.append(line)
                 prior_heading = None
                 continue
 
-            # Flush pending text before changing the current structural container.
             if candidate:
                 flush_pending()
                 role = candidate["role"]
@@ -1009,7 +926,6 @@ def first_pass(pdf_path, ctx):
                 current_container = container
                 while stack and stack[-1][0] >= depth:
                     stack.pop()
-                # Preserve uncertain skipped levels, rather than inventing hierarchy.
                 if depth > 1 and (not stack or stack[-1][0] != depth - 1):
                     pending.append(line)
                     prior_heading = None
@@ -1069,12 +985,6 @@ def first_pass(pdf_path, ctx):
     return tree, pages
 
 
-# ---------------------------------------------------------------------------
-# 4.4 Extraction context and graphical candidates
-# ---------------------------------------------------------------------------
-
-
-# Keep extraction settings, private assets and generated IDs together during one run.
 @dataclass
 class ExtractionContext:
     schema: dict
@@ -1088,7 +998,6 @@ class ExtractionContext:
             json.dumps(self.schema, sort_keys=True).encode()
         ).hexdigest()
 
-    # Allocate a unique node ID and retain a review-required interpretation.
     def make(self, role, page, text=None, **attrs):
         self.sequence += 1
         n = node(f"x{self.sequence:06}", role, page, review_required=True)
@@ -1097,7 +1006,6 @@ class ExtractionContext:
         n["attributes"] = attrs
         return n
 
-    # Find whether a text region falls predominantly inside a graphical candidate.
     def asset_containing(self, page, box):
         if box[2] <= box[0] or box[3] <= box[1]:
             return None
@@ -1107,7 +1015,6 @@ class ExtractionContext:
         return None
 
 
-# Measure the fraction of the first rectangle covered by the second rectangle.
 def overlap_fraction(a, b):
     return (
         max(0, min(a[2], b[2]) - max(a[0], b[0]))
@@ -1116,13 +1023,11 @@ def overlap_fraction(a, b):
     )
 
 
-# Collect embedded images and ruled grids as candidates, not verified scientific objects.
 def discover_assets(pdf_path, ctx):
-    """Discover candidates; an unlabelled image or grid is not automatically a figure/table."""
+    """Find candidate figures and tables. An unlabeled image or grid isn't automatically one."""
     with pdfplumber.open(pdf_path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
 
-            # Retain substantial embedded images and ignore very small decorative objects.
             for k, img in enumerate(page.images, 1):
                 box = (img["x0"], img["top"], img["x1"], img["bottom"])
                 if (box[2] - box[0]) * (
@@ -1141,13 +1046,11 @@ def discover_assets(pdf_path, ctx):
                     }
                 )
 
-            # Attempt ruled-table extraction; unsupported geometry leaves an empty candidate list.
             try:
                 tables = page.find_tables()
             except (ValueError, TypeError):
                 tables = []
 
-            # Reject sparse grids and grids already covered by image candidates.
             for k, t in enumerate(tables, 1):
                 rows = t.extract(x_tolerance=1, y_tolerance=3)
                 if len(rows) < 2 or max((len(r) for r in rows), default=0) < 2:
@@ -1175,11 +1078,6 @@ def discover_assets(pdf_path, ctx):
                 )
 
 
-# ---------------------------------------------------------------------------
-# 4.5 Content evidence and candidate rules
-# ---------------------------------------------------------------------------
-
-
 CAPTION = re.compile(
     r"^(?P<kind>fig(?:ure)?s?\.?|tables?)\s*(?P<label>[A-Z]?\d+(?:[a-z])?)\b[.:]?\s*(?P<text>.*)",
     re.I,
@@ -1204,12 +1102,10 @@ DECLARATIONS = {
 }
 
 
-# Normalize whitespace and Unicode for comparisons without rewriting stored source text.
 def text_key(text):
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip()
 
 
-# Record the decision rule and literal source snippets; keep verification explicitly false.
 def evidence(rule, lines, **details):
     return {
         "rule": rule,
@@ -1222,10 +1118,8 @@ def evidence(rule, lines, **details):
     }
 
 
-# Use caption syntax, typography and proximity to propose an associated image or table.
 def caption_asset(line, ctx, body_size):
 
-    # Require recognizable caption syntax and a style distinguishable from ordinary prose.
     match = CAPTION.match(line["text"])
     if not match:
         return None
@@ -1239,7 +1133,6 @@ def caption_asset(line, ctx, body_size):
     if not styled:
         return None
 
-    # Rank unused assets of the same kind on the same page by their distance to the caption.
     box = line["_box"]
     scores = []
     for a in ctx.assets:
@@ -1254,13 +1147,11 @@ def caption_asset(line, ctx, body_size):
     return match, kind, best
 
 
-# Extend a caption only while nearby lines retain compatible typography and flow.
 def collect_caption(anchor, lines, asset, ctx):
     selected = [anchor]
     start = lines.index(anchor)
     prev = anchor
 
-    # Stop at a page/column change, new caption, asset, heading, or excessive spacing.
     for l in lines[start + 1 :]:
         if l["page"] != anchor["page"] or l["flow"] != anchor["flow"]:
             break
@@ -1285,10 +1176,8 @@ def collect_caption(anchor, lines, asset, ctx):
     return selected
 
 
-# Summarize recurring styles so decisions can be inspected against document-wide evidence.
 def learn_style_profile(pages, body_size):
 
-    # Group observations by font family, size and emphasis; retain counts and a few examples.
     groups = {}
     for p in pages:
         for l in p["lines"]:
@@ -1330,13 +1219,11 @@ def learn_style_profile(pages, body_size):
     }
 
 
-# Parse delimiter-separated author names conservatively; reject unsupported syntax.
 def parse_author_parts(text):
-    """Conservative delimiter-based proposal. Ambiguous or unsupported formats stay unidentified."""
+    """Split author names on delimiters. Anything unclear is left alone."""
     if "·" not in text and ";" not in text:
         return []
 
-    # Check every proposed name and marker; an ambiguous list is left for later interpretation.
     parts = re.split(r"[·;]", text)
     result = []
     for part in parts:
@@ -1357,23 +1244,15 @@ def parse_author_parts(text):
     return result if len(result) >= 2 else []
 
 
-# ---------------------------------------------------------------------------
-# 4.6 Interpret local content
-# ---------------------------------------------------------------------------
-
-
-# Assign content roles, preserve unclassified text, and record evidence for proposed associations.
 def interpret_content(tree, pages, ctx):
-    """Assign roles with source snippets; keep uncertain roles and associations explicit."""
+    """Assign roles with source text; uncertain ones are marked as such."""
 
-    # Index structural nodes and source lines for role assignment and evidence lookup.
     ids = index(tree)
     body = ids["body"]
     front = ids["front"]
     back = ids["back"]
     lines = [l for p in pages for l in p["lines"]]
     by_id = {l["id"]: l for l in lines}
-    # Primary ownership already assigned to recognized elements must not be reassigned to assets.
     consumed = {
         block
         for n in walk(tree["document"])
@@ -1388,7 +1267,6 @@ def interpret_content(tree, pages, ctx):
         for c in p["children"]
         if c.get("attributes", {}).get("custom_type") == "unidentified"
     ]
-    # Delimited names before the abstract: syntactic author evidence, with review required.
     abstract_order = min(
         (i for i, l in enumerate(lines) if l["text"].strip().casefold() == "abstract"),
         default=0,
@@ -1420,7 +1298,6 @@ def interpret_content(tree, pages, ctx):
                 author_container["children"].append(a)
             consumed.add(l["id"])
 
-    # Resolve institutional notes using author markers, typography and vocabulary.
     affiliation_container = None
     affiliation_nodes = {}
     institution = re.compile(
@@ -1468,7 +1345,6 @@ def interpret_content(tree, pages, ctx):
         affiliation_nodes[m[1]] = n
         consumed.update(x["id"] for x in proposal)
 
-    # Link only resolved affiliation IDs; keep unmatched labels explicit.
     if author_container:
         for a in author_container["children"]:
             a["affiliation_ids"] = [
@@ -1481,7 +1357,6 @@ def interpret_content(tree, pages, ctx):
                 for label in a["affiliation_labels"]
                 if label not in affiliation_nodes
             ]
-    # Captions anchor figure/table candidates. Geometry is evidence, not a logical-parent rule.
     for l in lines:
         if l["id"] in consumed:
             continue
@@ -1513,7 +1388,6 @@ def interpret_content(tree, pages, ctx):
         f["children"].append(caption)
         consumed.update(x["id"] for x in caption_lines)
 
-        # Preserve asset text ownership and derive table cells only when a grid is available.
         if asset:
             asset["consumed"] = True
             inside = [
@@ -1588,7 +1462,6 @@ def interpret_content(tree, pages, ctx):
             )
         body["children"].append(f)
         floats.append(f)
-    # Preserve unlabelled graphical/grid candidates without inventing semantic labels.
     for a in ctx.assets:
         if a["consumed"]:
             continue
@@ -1612,7 +1485,6 @@ def interpret_content(tree, pages, ctx):
             )
         )
         consumed.update(l["id"] for l in remaining)
-    # Convert confidently prose-like runs; retain equations/small labels and unknown layouts.
     current_reference = {}
     section_for = {}
     paragraphs = []
@@ -1625,8 +1497,6 @@ def interpret_content(tree, pages, ctx):
             parent = parent_map.get(parent["id"])
         return None
 
-    # Visit bundles in reading order: tree order can put an earlier page's bundle last,
-    # which would glue it onto the previous page's final reference.
     position = {l["id"]: i for i, l in enumerate(lines)}
     unknown.sort(
         key=lambda pair: min(
@@ -1635,7 +1505,6 @@ def interpret_content(tree, pages, ctx):
         )
     )
 
-    # Replace each unidentified bundle with role-consistent runs in source order.
     for parent, old in unknown:
         replacements = []
         run = []
@@ -1673,7 +1542,6 @@ def interpret_content(tree, pages, ctx):
                 continue
             l = by_id[block_id]
 
-            # Start or extend numbered bibliography entries without inventing missing entries.
             if actual_parent["type"] == "references":
                 flush()
                 m = re.match(r"^\[?(\d{1,4})[\].)]\s+(.{8,})$", l["text"])
@@ -1703,7 +1571,6 @@ def interpret_content(tree, pages, ctx):
                     flush()
                 continue
 
-            # Recognize explicit declaration labels before falling back to prose or unidentified text.
             declaration = next(
                 (
                     name
@@ -1746,11 +1613,9 @@ def interpret_content(tree, pages, ctx):
         flush()
         position = parent["children"].index(old)
         parent["children"][position : position + 1] = replacements
-    # Relations contain exact source snippets and stay non-executable/review-required.
     relations = []
     asset_lookup = {}
 
-    # Use explicit textual mentions to propose a section association; ambiguity stays unresolved.
     for f in floats:
         asset_lookup.setdefault(
             (f["type"], f["label"].split()[-1].casefold()), []
@@ -1786,7 +1651,6 @@ def interpret_content(tree, pages, ctx):
         f["attributes"]["referring_sections"] = candidates
         f["attributes"]["association_evidence"] = refs
         if len(candidates) == 1:
-            # This is an explicit, provisional association, not an approved semantic mapping.
             target = index(tree).get(candidates[0])
             body["children"].remove(f)
             target["children"].append(f)
@@ -1803,11 +1667,6 @@ def interpret_content(tree, pages, ctx):
     return relations
 
 
-# ---------------------------------------------------------------------------
-# 4.7 Citation field parsing
-# ---------------------------------------------------------------------------
-
-
 YEAR = re.compile(r"\b(?:18|19|20)\d{2}[a-z]?\b")
 
 
@@ -1822,11 +1681,9 @@ NAME = re.compile(
 )
 
 
-# Recover literal bibliographic spans and retain every interval the parser cannot interpret.
 def parse_citation(text):
-    """Return literal spans and explicit unresolved intervals, never normalized guesses."""
+    """Return the literal pieces and the parts we couldn't parse. No guessing."""
 
-    # Track accepted literal spans and the intervals they occupy in the original reference.
     fields = []
     occupied = []
 
@@ -1851,10 +1708,8 @@ def parse_citation(text):
         )
         occupied.append((start, end))
 
-    # Work on a same-length whitespace view: offsets always address the original.
     flat = text.replace("\n", " ")
 
-    # Extract DOI and URL spans without remote lookup or claims that identifiers are correct.
     for pat, label in [(DOI, "DOI"), (URL, "URL")]:
         for m in pat.finditer(flat):
             end = m.end()
@@ -1864,7 +1719,6 @@ def parse_citation(text):
                 continue
             add("citation_identifier", m.start(), end, label)
 
-    # Select a year candidate outside already occupied identifier spans.
     years = list(YEAR.finditer(flat))
     year = next(
         (
@@ -1876,7 +1730,6 @@ def parse_citation(text):
     )
     if year:
         add("citation_year", year.start(), year.end())
-    # Nature-style surname, initials author lists.
     names = []
     pos = 0
     surname = re.compile(r"\s*([A-ZÀ-ž][\wÀ-ž'’\- ]{1,40},\s*(?:[A-Z]\.\s*){1,5})")
@@ -1888,7 +1741,6 @@ def parse_citation(text):
             pos += sep.end()
         else:
             break
-    # Initials-first / full-name comma lists, or one full-name author before a period.
     if not names:
         pos = 0
         for m in re.finditer(r"[^,]+(?:,|$)", flat):
@@ -1903,7 +1755,6 @@ def parse_citation(text):
             else:
                 break
 
-    # Add author spans only after a supported name-list pattern has matched.
     for a, b in names:
         add("author", a, b)
     if names:
@@ -1911,7 +1762,6 @@ def parse_citation(text):
             r"\s*(?:et al\.?\s*)?(?:\((?:18|19|20)\d{2}[a-z]?\)\.?\s*)?", flat[pos:]
         )
         pos += tail.end() if tail else 0
-        # Book syntax: title (publisher, year). Do not guess a venue for a book.
         book = re.search(r"\(([^()]+),\s*((?:18|19|20)\d{2})\)\.?\s*$", flat)
         if book and book.start() > pos and not re.search(r"\d", book[1]):
             end = book.start()
@@ -1923,7 +1773,6 @@ def parse_citation(text):
             add("title", pos, pos + len(title))
             add("citation_publisher", book.start(1), book.end(1))
         else:
-            # A title sentence precedes the venue. Periods inside initials are already consumed.
             boundary = re.search(r"\.\s+(?=[A-Z])", flat[pos:])
             if boundary:
                 title_end = pos + boundary.start()
@@ -1952,7 +1801,6 @@ def parse_citation(text):
                         offset + journal.start(3),
                         offset + journal.end(3),
                     )
-                # APA venue followed by comma, volume(issue), pages.
                 else:
                     journal = re.search(
                         r",\s*(\d+)\s*(?:\(([^()]+)\))?\s*,\s*(\d+(?:[\u2013\u2014\-]\d+)?)",
@@ -1999,11 +1847,9 @@ def parse_citation(text):
     }
 
 
-# Attach citation subtrees to references while preserving raw reference text and page evidence.
 def enrich_citations(tree, ctx):
-    """Attach citation components with precise raw-text offsets and source-page evidence."""
+    """Attach citation parts with exact offsets and the page they came from."""
 
-    # Traverse the hierarchy in preorder so every element can be inspected uniformly.
     def walk(n):
         yield n
         for c in n["children"]:
@@ -2025,7 +1871,6 @@ def enrich_citations(tree, ctx):
         citation["page_end"] = ref["page_end"]
         ref["children"] = [citation]
         source = ref.get("attributes", {}).get("decision", {}).get("source", [])
-        # Reference text omits its leading entry label. Reconcile line lengths by literal matches.
         line_spans = []
         cursor = 0
         for item in source:
@@ -2092,21 +1937,14 @@ def enrich_citations(tree, ctx):
     }
 
 
-# ---------------------------------------------------------------------------
-# 4.8 Construct the initial JSON
-# ---------------------------------------------------------------------------
-
-
-# Orchestrate local extraction, enrichment, validation and output generation for one input PDF.
 def extract_publication(
     pdf_path,
     schema_path=None,
     output_dir=None,
     return_analysis=False,
 ):
-    """Extract any supplied PDF from its text and layout; no model is called."""
+    """Extract a PDF from its text and layout. No model is used."""
 
-    # Resolve the input, schema and destination, and validate the schema itself.
     pdf_path = Path(pdf_path)
     schema_path = Path(schema_path or SCHEMA_PATH)
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -2117,16 +1955,13 @@ def extract_publication(
     )
     ctx = ExtractionContext(schema, output)
 
-    # Construct the text/layout interpretation.
     discover_assets(pdf_path, ctx)
     initial, pages = first_pass(pdf_path, ctx)
     tree = json.loads(json.dumps(initial))
     relations = interpret_content(tree, pages, ctx)
 
-    # Enrich references using literal citation fields and upgrade the structural schema version.
     citation_report = enrich_citations(tree, ctx)
     tree["schema_version"] = "1.1"
-    # Acknowledgment paragraphs can be split into short trailing lines by prose rules.
     for acknowledgement in walk(tree["document"]):
         if acknowledgement["type"] != "acknowledgements":
             continue
@@ -2148,14 +1983,12 @@ def extract_publication(
                 },
             )
             joined["page_end"] = children[-1]["page_end"]
-            # Point figure/table mentions from the merged paragraphs at the joined one.
             merged_ids = {c["id"] for c in children}
             for r in relations:
                 if r["from"] in merged_ids:
                     r["from"] = joined["id"]
             acknowledgement["children"] = [joined]
 
-    # Build a coverage ledger: every observed text block should have exactly one primary owner.
     ids = index(tree)
     observed = {l["id"] for p in pages for l in p["lines"]}
     owners = {block: [] for block in observed}
@@ -2177,7 +2010,6 @@ def extract_publication(
     ]
     profile = learn_style_profile(pages, tree["extraction"]["body_font_size"])
 
-    # Summarize validation, unresolved material, evidence and source fingerprints.
     report = {
         "source_sha256": tree["source"]["sha256"],
         "schema_sha256": ctx.schema_hash,
@@ -2231,12 +2063,6 @@ def extract_publication(
     return tree, report, profile
 
 
-# ---------------------------------------------------------------------------
-# Running one paper or many
-# ---------------------------------------------------------------------------
-
-
-# Load a saved JSON artifact without changing its contents.
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -2244,7 +2070,6 @@ def read(path):
 REQUIRED = {"id", "page", "reading_order", "text"}
 
 
-# Check every observation carries the fields Notebook B reads.
 def check_observations(path):
     observations = read(path)
     if not observations:
@@ -2256,7 +2081,6 @@ def check_observations(path):
     return len(observations)
 
 
-# Run the text pass for one paper, reusing the saved result unless forced.
 def run_text_pass(pdf_name, force=False):
     config = configure(pdf_name)
     out = config["output"] / "text_pass"
@@ -2271,7 +2095,6 @@ def run_text_pass(pdf_name, force=False):
     }
 
 
-# Run every PDF in the publications folder; one failure does not stop the rest.
 def run_all(force=False):
     results = []
     for pdf in sorted(PUBLICATIONS.glob("*.pdf")):

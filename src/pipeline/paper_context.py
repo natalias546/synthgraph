@@ -1,4 +1,4 @@
-"""Build evidence-scoped review packets and enrich a single Profile A paper object."""
+"""Build review packets for a paper and add context to its organized records."""
 import hashlib
 import json
 import re
@@ -22,7 +22,7 @@ def unique(rows):
 
 
 def attach_context(model, structure, selection):
-    """Use reviewed primary evidence for targets and eligible context for supporting roles."""
+    """Use reviewed main evidence for targets and other eligible text for context."""
     primary = {e["id"] for e in selection["extract"]}
     allowed = primary | {e["id"] for e in selection["context_only"]}
     rows = {e["id"]: e for e in structure["semantic_evidence"] if e["id"] in allowed}
@@ -69,7 +69,6 @@ def attach_context(model, structure, selection):
                     if re.fullmatch(r"(?:fig(?:ure)?\.?|table)\s*"+number.group()+r"[a-z]?", asset["label"], re.I):
                         for row in by_para[asset["paragraph_id"]]:
                             included.setdefault(row["id"], set()).add("referenced_"+ref["kind"])
-        # Resolve explicit acronym uses to a preceding local definition.
         original = set(included)
         terms = set(re.findall(r"\b[A-Z]{2,6}\b"," ".join(rows[k]["sentence"] for k in original)))
         for term in sorted(terms):
@@ -103,7 +102,6 @@ def attach_context(model, structure, selection):
                             input_bytes=len(json.dumps(payload, ensure_ascii=False).encode()), payload=payload))
         return key
 
-    # A source event can describe several physical steps. Preserve each distinct run ID.
     families = defaultdict(list)
     for e in events:
         if e["event_type"] == "Heating" and e.get("step_index") and e.get("parent_event_id"):
@@ -129,7 +127,6 @@ def attach_context(model, structure, selection):
             if not row["heat_to"] or not row["hold"]:
                 missing.append("unpaired temperature or hold")
             schedule.append(row)
-        # Scope a shared cooling clause to explicitly named stages in this list.
         for e in events:
             eid = e["trigger"]["evidence_id"]
             text = rows[eid]["sentence"]
@@ -207,7 +204,6 @@ def attach_context(model, structure, selection):
                 specimens.extend(r for r in nodes.values() if r["type"]=="MaterialRun" and e["id"] in r["evidence_ids"])
             elif e.get("scientific_roles") and norm(prop) in norm(text):
                 roles[e["id"]].add("property_context")
-        # Follow existing typed edges; reuse the original observation and value.
         def linked(source, kind):
             return [nodes[l["target"]] for l in model["relationships"] if l["source"]==source and l["type"]==kind]
         observations = linked(run["id"], "HAS_OBSERVATION")
@@ -220,7 +216,6 @@ def attach_context(model, structure, selection):
                 norm(label) in norm(rows[eid]["sentence"]) for label in material_labels
                 for eid in r["evidence_ids"] if eid in roles and "specimen_and_method" in roles[eid])}
         specimen = unique(list(possible_specimens.values()))
-        # A named batch in a mixed process/result clause identifies the specimen for both.
         batch = re.search(r"\b(?:crystal|sample|batch)\s+(#[A-Za-z0-9_]+)\s+annealed\b",target["sentence"],re.I)
         if batch and not specimen and "susceptibility" in prop.lower():
             sid = source_record("MaterialRun",batch[1],target["id"])
@@ -299,8 +294,6 @@ def attach_context(model, structure, selection):
             packet("Which specimen and temperature belong to each reported measurement?",
                    [], roles, ["missing_observation"], binding)
 
-    # Specimen descriptions remain local entities. Only domain identities, processes
-    # and bound properties contribute reusable concepts.
     for r in nodes.values():
         if r["type"] in ("MaterialRun","IngredientRun","Condition","MeasurementRun") or r["label"]=="scientific_quantity":
             r.pop("concept_id",None)
@@ -320,7 +313,7 @@ def attach_context(model, structure, selection):
 
 
 def review_plan(packets, *, max_calls=0, budget_usd=0, rates=None, output_tokens=500):
-    """Offline preview. Rates are user-supplied USD per million input/output tokens."""
+    """Offline cost preview. Rates are USD per million input/output tokens."""
     from .cost import TokenCounter
     from math import ceil, isfinite
     if max_calls < 0 or budget_usd < 0 or output_tokens <= 0:

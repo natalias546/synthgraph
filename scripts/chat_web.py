@@ -1,13 +1,11 @@
-"""A basic local web page for the chatbot, with a button to open the Neo4j browser.
+"""Simple local web page for the chatbot, plus a button that opens the Neo4j browser.
 
-Run from the project root (ANTHROPIC_API_KEY in .env):
+Run from the project root (needs ANTHROPIC_API_KEY in .env):
     python scripts/chat_web.py                   # opens http://127.0.0.1:8000
-    python scripts/chat_web.py --source neo4j    # chat over the papers published to Neo4j
+    python scripts/chat_web.py --source neo4j    # use the papers in Neo4j
     python scripts/chat_web.py --port 8080 --no-browser
 
-The page sends each question to the chatbot (src/chatbot.py), which answers from the knowledge graph.
-The "Explore the graph in Neo4j" button opens the Neo4j browser (NEO4J_BROWSER_URL in .env, default
-http://localhost:7474); Neo4j itself must be running (docker compose up -d). Stop with Ctrl+C.
+The Neo4j button goes to NEO4J_BROWSER_URL (default http://localhost:7474), so Neo4j needs to be running.
 """
 from __future__ import annotations
 
@@ -22,11 +20,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from fastapi import FastAPI, HTTPException  # noqa: E402
-from fastapi.responses import HTMLResponse  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 
-from src.pipeline.config import load_env  # noqa: E402
+from src.pipeline.config import load_env
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -119,7 +117,7 @@ class ResetRequest(BaseModel):
 
 def create_app(source: str = "auto", model: str | None = None, neo4j_url: str | None = None,
                kg=None, client_factory=None) -> FastAPI:
-    """The web app. kg / client_factory are for tests (a prebuilt graph, a fake Claude client)."""
+    """Build the web app. kg and client_factory let you pass in a ready graph or a fake client."""
     from src.chatbot import DEFAULT_MODEL, GraphChat
     from src.queries import load_graph
 
@@ -150,14 +148,14 @@ def create_app(source: str = "auto", model: str | None = None, neo4j_url: str | 
                 try:
                     sessions[sid] = GraphChat(kg, client=client_factory() if client_factory else None,
                                               model=model or os.getenv("CHAT_MODEL", DEFAULT_MODEL), project_root=ROOT)
-                except RuntimeError as exc:          # e.g. ANTHROPIC_API_KEY missing
+                except RuntimeError as exc:
                     raise HTTPException(503, str(exc))
         chat_ = sessions[sid]
         before = len(chat_.messages)
         try:
             r = chat_.ask(req.question.strip())
-        except Exception as exc:                      # API errors (auth, rate limit, network)
-            del chat_.messages[before:]               # drop the failed turn so the conversation stays valid
+        except Exception as exc:
+            del chat_.messages[before:]
             raise HTTPException(502, f"The chatbot call failed: {type(exc).__name__}: {exc}")
         return {"session_id": sid, "answer": r["answer"], "tool_calls": r["tool_calls"]}
 

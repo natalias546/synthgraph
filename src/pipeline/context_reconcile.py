@@ -1,8 +1,6 @@
-"""Join source-grounded LLM context assessments to deterministic preflight ambiguities.
+"""Match the model's context answers back to the open questions from preflight.
 
-This is a *pure* reconciliation layer: it does not assign ontology classes,
-produce OWL IRIs, or modify the preflight registry or original LLM response.
-An unrecognized, off-source, or incompatible assessment always abstains.
+This doesn't assign classes or change anything. Answers that don't match the source are ignored.
 """
 from __future__ import annotations
 
@@ -19,7 +17,7 @@ KINDS = frozenset({
 
 
 def _anchors(assess, evidence_by_id, paragraph_by_id):
-    """Every evidence quote must be a literal span of its asserted source paragraph."""
+    """Each quote has to be an exact piece of its paragraph."""
     anchors = []
     for ev in assess.get('evidence', []):
         pid, quote = ev.get('paragraph_id'), ev.get('quote')
@@ -40,13 +38,9 @@ def _term(term_id, terms, paragraph_ids, quotes):
 
 
 def reconcile_context(registry: dict, context_output: dict, structure: dict) -> dict:
-    """Create new candidate links and a decision audit, leaving originals unchanged.
+    """Make new candidate links and an audit trail, without changing the originals.
 
-    A source-supported ``relation_scope`` assessment needs *two distinct valid*
-    source-term IDs and a source-language relation phrase. A speculative
-    interpretation or high model score is never enough to create a link.
-    Other typed assessments are useful semantic metadata but never silently
-    rewrite specimen, quantity, or class assignments.
+    A relation needs two valid term IDs and a phrase from the source. A high model score alone isn't enough.
     """
     out = deepcopy(context_output)
     ambiguity = {a['id']: a for a in registry.get('ambiguities', []) if a.get('id')}

@@ -1,9 +1,7 @@
-"""Two context-only LLM calls for algorithmic extraction mode.
+"""The two context-only Claude calls used in algorithmic mode.
 
-The model sees evidence and unresolved associations, and returns *words*
-for context, scoped relationships and probabilities. It is never asked for
-ontology class names, IRIs, or ontology predicate labels. The ontology
-resolver handles class and relation assignment after both calls finish.
+The model sees the evidence and the open questions and answers in plain words. It's never asked
+for ontology classes, IRIs or relation names; the resolver handles that afterwards.
 """
 from __future__ import annotations
 
@@ -68,8 +66,6 @@ class AmbiguityAssessment(BaseModel):
     evidence: list[CitedEvidence]
     probability: float
     still_ambiguous: bool
-    # Optional for backward compatibility with cached v0.9.2 responses.
-    # Source-language disambiguation only: never ontology classes/IRIs.
     decision_kind: Literal['term_sense', 'entity_coreference', 'specimen_link',
                            'quantity_role', 'relation_scope', 'claim_origin',
                            'no_supported_mapping', 'abstain'] | None = None
@@ -142,9 +138,6 @@ def _registry_view(registry: dict) -> dict:
     }
 
 
-
-# v0.9.2 compact prompt planning. The same pure builders are used for real
-# calls and before-call cost estimates; no hidden notebook-only prompt path.
 _COMPARISON_OR_APPLICATION = re.compile(
     r"\b(?:compar(?:e|ed|ison)|comparative|unlike|whereas|although|than|versus|vs\.?|"
     r"consistent with|agree(?:s|ment|d)? with|in contrast|similar to|"
@@ -161,7 +154,7 @@ def _record_source_ids(item):
 
 
 def _registry_view_for_packet(registry: dict, paragraph_ids) -> dict:
-    """Small, evidence-local p1/p2 registry. Include linked IDs transitively."""
+    """Small registry of the records near the evidence, plus anything they link to."""
     allowed = set(paragraph_ids)
     p1, p2 = registry['pass1'], registry['pass2']
     materials = p1.get('materials', [])
@@ -208,8 +201,6 @@ def _questions_for_packet(registry: dict, d: dict, *, comparison_only=False) -> 
                           'related_term_ids': [],
                           'candidate_values': [str(v) for v in a.get('candidate_terms', [])
                                                if len(str(v)) <= 80]})
-    # Group questions from one source sentence. Preserve every ambiguity ID so
-    # that results can still be reconciled against existing review records.
     grouped = {}
     for q in questions:
         if q.get('paragraph_id') not in allowed:
@@ -229,7 +220,6 @@ def _questions_for_packet(registry: dict, d: dict, *, comparison_only=False) -> 
         if q.get('id') not in item['ids']:
             item['ids'].append(q.get('id'))
         item['term_ids'].extend(q.get('related_term_ids', []))
-        # Values cannot be sentence copies; source is already in the document.
         item['values'].extend(x for x in q.get('candidate_values', [])
                               if isinstance(x, str) and len(x) <= 80)
     return [{'evidence_id': eid, 'issues': [
@@ -247,8 +237,6 @@ def _relevant_3b_paragraph_ids(d: dict, structure: dict, links=()) -> set[str]:
                 _COMPARISON_OR_APPLICATION.search(e.get('sentence', ''))}
     if not any(e.get('paragraph_id') in allowed
                for e in structure.get('semantic_evidence', [])) and _COMPARISON_OR_APPLICATION.search(d.get('text', '')):
-        # Older/custom structured packets lack sentence-level indexing. Retain
-        # entire input rather than silently discarding a comparison.
         selected.update(allowed)
     selected.update(a['paragraph_id'] for a in structure.get('source_assertions', [])
                     if a.get('paragraph_id') in allowed and
@@ -259,9 +247,6 @@ def _relevant_3b_paragraph_ids(d: dict, structure: dict, links=()) -> set[str]:
             continue
         selected.update(e['paragraph_id'] for e in link.get('evidence', [])
                         if e.get('paragraph_id') in allowed)
-    # A comparison may refer back to the result in the preceding block (e.g.
-    # "our result agrees with..."). Retain one immediate predecessor when
-    # that anaphoric context is needed; never append the whole paper.
     ordered = list(dict.fromkeys(d.get('paragraph_ids', [])))
     local_text = {p.get('id'): p.get('text', '')
                   for p in structure.get('paragraphs', [])}
@@ -277,7 +262,7 @@ def _relevant_3b_paragraph_ids(d: dict, structure: dict, links=()) -> set[str]:
 
 
 def _select_source_blocks(d: dict, paragraphs: set[str]) -> dict:
-    """Keep complete verbatim citation-marked blocks, never rewrite quotes."""
+    """Keep whole citation-marked blocks; never rewrite quotes."""
     raw = d['text']
     parts = raw.split('\n\n')
     selected = []
@@ -289,8 +274,6 @@ def _select_source_blocks(d: dict, paragraphs: set[str]) -> dict:
             if m.group(1) in paragraphs:
                 selected.append(block)
     if not source_blocks:
-        # Full-paper or older custom document formatting: cannot reliably
-        # remove excerpts without risking provenance loss.
         return d
     if not selected:
         return {**d, 'text': '', 'paragraph_ids': [], 'chars': 0}
@@ -299,23 +282,18 @@ def _select_source_blocks(d: dict, paragraphs: set[str]) -> dict:
     return {**d, 'text': text, 'paragraph_ids': sorted(paragraphs), 'chars': len(text)}
 
 
-# A narrow question router. Pure ontology term-label misses are handled by
-# deterministic normalization and the post-LLM review queue, not charged to a
-# language model as if they were ambiguous experimental facts.
 def _worth_llm_question(q: dict) -> bool:
     reason = str(q.get('reason') or '').casefold()
     return not (q.get('issue_kind') == 'term_context' and
                 'unmatched or ambiguous ontology surface' in reason)
 
 
-# The original context builders are retained for comparison baselines.
 def _focused_question_batches(registry: dict, doc: dict, batch_size: int = 12) -> list[list[dict]]:
     allowed = set(doc.get('paragraph_ids') or [])
     rows = [q for q in registry.get('context_questions', [])
             if q.get('paragraph_id') in allowed and q.get('id') and q.get('evidence_id')
             and _worth_llm_question(q)]
     if not registry.get('context_questions'):
-        # Older registries only have the ambiguity list.
         rows = [{'id': a['id'], 'paragraph_id': a['paragraph_id'],
                  'evidence_id': a['evidence_id'], 'question': a.get('reason', ''),
                  'issue_kind': a.get('issue_kind', 'relation_context'),
@@ -330,11 +308,7 @@ def _focused_question_batches(registry: dict, doc: dict, batch_size: int = 12) -
 
 def _focused_source(registry: dict, doc: dict, questions: list[dict],
                     structure: dict) -> dict:
-    """Send *sentences*, not whole paragraphs, for exact unresolved IDs.
-
-    Text is read only from source semantic_evidence. Never substitute a source
-    packet containing other sentences or unreviewed context.
-    """
+    """Send just the sentences for each open question, not whole paragraphs."""
     source_by_eid = {e.get('id'): e for e in structure.get('semantic_evidence', [])}
     legacy = {a.get('evidence_id'): a for a in registry.get('ambiguities', [])}
     lines = []
@@ -373,7 +347,7 @@ def _focused_question_task(registry: dict, questions: list[dict], *, comparison=
 
 def focused_context_inputs(registry: dict, structure: dict, docs: list[dict],
                            max_questions: int = 12, preflight=None) -> list[dict]:
-    """The only scheduled paid context calls in ambiguities_only mode."""
+    """The only paid context calls in ambiguities_only mode."""
     plans = []
     routed = set()
     by_st = {s['statement_id']: s for s in (preflight or {}).get('statements', [])}
@@ -390,9 +364,6 @@ def focused_context_inputs(registry: dict, structure: dict, docs: list[dict],
     for doc in docs:
         unique = [q for batch in _focused_question_batches(registry, doc, max_questions)
                   for q in batch if q['id'] not in routed]
-        # Ontology-valid, source-grounded preflight records must not be sent to
-        # Claude again. Attribution/claim-origin questions still require their
-        # own checks even if a related entity was mapped successfully.
         if preflight:
             q_lookup = {q['id']: q for q in preflight.get('ambiguity_queue', [])}
             still = []
@@ -437,7 +408,7 @@ def context3b_input(registry: dict, structure: dict, d: dict,
                     links=(), entities=()) -> tuple[dict, str] | None:
     chosen = _relevant_3b_paragraph_ids(d, structure, links)
     if not chosen:
-        return None  # No comparison or application evidence, skip paid Pass 3b.
+        return None
     local_doc = _select_source_blocks(d, chosen)
     local_links = [
         {'subject': link.get('subject_text'), 'relation': link.get('relation_phrase'),
@@ -463,11 +434,7 @@ def context3b_input(registry: dict, structure: dict, d: dict,
 
 def planned_context_inputs(registry: dict, structure: dict, docs: list[dict],
                            mode="broad", max_questions=12, preflight=None) -> list[dict]:
-    """Offline estimates use the SAME prompt builders as paid calls.
-
-    3b input is a preflight projection: links discovered by 3a may add source
-    paragraphs, entities, and prompt tokens at execution time.
-    """
+    """Offline estimate built with the same prompt code as the real calls."""
     if mode == 'ambiguities_only':
         return [{k: v for k, v in p.items() if not k.startswith('_')}
                 for p in focused_context_inputs(registry, structure, docs, max_questions,
@@ -509,7 +476,6 @@ def _name_index(p1, p2, entities):
     for p in p1["process_steps"]:
         labels[normalize(p["name_in_text"])].add(p["id"])
     for m in p2["measurements"]:
-        # Property words by themselves can denote several measurements.
         for label in (m.get("property_name_in_text"), m.get("technique_name_in_text")):
             if label: labels[normalize(label)].add(m["id"])
     for e in entities:
@@ -521,7 +487,6 @@ def _strict_id(label, names):
     label = str(label or "").strip()
     if not label:
         return None
-    # An exact known ID is acceptable; arbitrary invented IDs are not.
     ids = {i for v in names.values() for i in v}
     if label in ids:
         return label
@@ -534,11 +499,7 @@ def _source_texts(structure):
 
 
 def _run_focused_context(llm, docs, registry, structure, paper_id, max_questions, preflight=None):
-    """Paid work is strictly limited to unresolved registry ambiguity IDs.
-
-    Zero questions means zero LLM calls. The deterministic registry and source
-    assertions remain available independently in the unified fact store.
-    """
+    """Paid calls only cover the open ambiguity IDs. No questions means no calls."""
     plans = focused_context_inputs(registry, structure, docs, max_questions, preflight=preflight)
     output = {'entities': [], 'relations': [], 'rejected_candidates': [],
               'applications': [], 'comparisons': [], 'unresolved_terms': [],
@@ -578,16 +539,14 @@ def _run_focused_context(llm, docs, registry, structure, paper_id, max_questions
                     'llm_call_label': f"alg_focus3a_c{response_packet['chunk']}"})
     output['questions_answered'] = len(seen)
     output['questions_unanswered'] = sorted(set(question_by_id) - seen)
-    # No broad LLM entities or claims are admitted without a matching question ID.
-    # reconcile_context converts supported relation_scope assessments to links.
     return output
 
 
 def run_algorithmic_context(llm, docs, registry, structure, paper_id,
                             mode="broad", max_questions=12, preflight=None) -> dict:
-    """Two contextual calls; only the resolver subsequently assigns ontology types.
+    """The two context calls. The resolver assigns ontology types afterwards.
 
-    Invalid evidence is rejected at the boundary, not 'repaired' by a model.
+    Bad evidence is rejected, not fixed by the model.
     """
     if mode == "ambiguities_only":
         return _run_focused_context(llm, docs, registry, structure, paper_id, max_questions, preflight=preflight)
@@ -618,7 +577,6 @@ def run_algorithmic_context(llm, docs, registry, structure, paper_id,
             if not ev: continue
             name = entry.get("name", "").strip()
             if not name: continue
-            # Classification/group will be inferred by ontology resolver.
             out["entities"].append({"id": f"X{len(out['entities'])+1}",
                 "entity_group": "other", "ontology_class": "OTHER", "proposed_class_label": name,
                 "name": name, "aliases": [],
@@ -649,8 +607,6 @@ def run_algorithmic_context(llm, docs, registry, structure, paper_id,
                 "relation_phrase": assessment.get("relation_phrase"),
                 "attributed_reference_id": assessment.get("attributed_reference_id"),
                 "scope": assessment.get("scope")})
-    # 3b is task-specific, not a second full registry/ontology pass. Model
-    # judgments still do NOT become class/predicate assignments.
     b_runs = []
     for d in docs:
         prepared = context3b_input(registry, structure, d,
@@ -706,11 +662,9 @@ def run_algorithmic_context(llm, docs, registry, structure, paper_id,
                 "relation_phrase": assessment.get("relation_phrase"),
                 "attributed_reference_id": assessment.get("attributed_reference_id"),
                 "scope": assessment.get("scope")})
-    # For relationships, the ontology resolver must perform all predicate
-    # resolution. Store textual subject/object names as-is.
     return out
 
 
 def supplemental_context_for_packet(registry: dict, doc: dict) -> str:
-    """Backward-compatible local audit of the compact 3a task, not source text."""
+    """Local audit of the compact 3a task (not the source text)."""
     return context3a_input(registry, doc)[1]

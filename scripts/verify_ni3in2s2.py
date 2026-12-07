@@ -1,4 +1,4 @@
-"""Independent, paper-specific acceptance checks on the generated Profile A object."""
+"""Sanity checks for the Ni3In2S2 paper's organized output."""
 from pathlib import Path
 import json
 

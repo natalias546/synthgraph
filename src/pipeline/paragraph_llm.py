@@ -1,4 +1,4 @@
-"""Opt-in, review-only structured paragraph inference. No mutation/promotion."""
+"""Optional model pass over paragraphs, for review only. Doesn't change or promote anything."""
 from typing import Literal
 from pydantic import BaseModel, Field
 import json
