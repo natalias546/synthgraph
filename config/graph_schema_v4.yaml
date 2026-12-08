@@ -1,0 +1,248 @@
+schema_version: 4.0.0
+namespace: https://w3id.org/synthgraph/application/
+description: Native scientific graph with paragraph-event candidate relations. Candidate
+  assertions require validation.
+node_types:
+  Material:
+    description: Material/compound identity
+  Specimen:
+    description: A physical specimen or aliquot
+  Product:
+    description: A named commercial consumable
+    not a chemical formula: null
+  Process:
+    description: A performed or reported processing event
+  Method:
+    description: Reusable scientific method or technique
+  Property:
+    description: A kind of measurable or observable property
+  Measurement:
+    description: An act of scientific measurement
+  Observation:
+    description: A reported or qualified property observation
+  Value:
+    description: An observed value
+    unit and uncertainty: null
+  Condition:
+    description: An experimental or processing setting
+  Analysis:
+    description: A calculation or fitted scientific model application
+  Model:
+    description: A mathematical or scientific model
+  Parameter:
+    description: A model parameter or fitted coefficient
+  Publication:
+    description: The report containing the evidence
+  Evidence:
+    description: Original source sentence
+    table row or caption: null
+  ScientificClaim:
+    description: Author-attributed scientific statement with independent epistemic
+      and extraction states
+  Citation:
+    description: Numbered citation marker and optional resolved bibliographic entry
+  SourceObject:
+    description: Figure
+    table: null
+    caption: null
+    panel: null
+    footnote or data source anchor: null
+  Interpretation:
+    description: Unverified alternative proposed by a parsing method or LLM
+relationships:
+  HAS_SPECIMEN:
+    from:
+    - Material
+    to:
+    - Specimen
+  HAS_PROCESS:
+    from:
+    - Material
+    - Specimen
+    to:
+    - Process
+  USES_METHOD:
+    from:
+    - Process
+    - Measurement
+    - Analysis
+    to:
+    - Method
+  HAS_CONDITION:
+    from:
+    - Process
+    - Measurement
+    - Observation
+    - Analysis
+    to:
+    - Condition
+  HAS_INPUT:
+    from:
+    - Process
+    to:
+    - Material
+    - Specimen
+  HAS_OUTPUT:
+    from:
+    - Process
+    to:
+    - Material
+    - Specimen
+  HAS_PROPERTY:
+    from:
+    - Material
+    - Specimen
+    - Observation
+    to:
+    - Property
+  HAS_MEASUREMENT:
+    from:
+    - Material
+    - Specimen
+    to:
+    - Measurement
+  MEASURES_PROPERTY:
+    from:
+    - Measurement
+    to:
+    - Property
+  HAS_OBSERVATION:
+    from:
+    - Measurement
+    - Analysis
+    - Property
+    to:
+    - Observation
+  HAS_VALUE:
+    from:
+    - Observation
+    - Parameter
+    to:
+    - Value
+  HAS_ANALYSIS:
+    from:
+    - Material
+    - Specimen
+    - Measurement
+    to:
+    - Analysis
+  HAS_PARAMETER:
+    from:
+    - Analysis
+    to:
+    - Parameter
+  USES_MODEL:
+    from:
+    - Analysis
+    to:
+    - Model
+  PREVIOUS_OBSERVATION:
+    from:
+    - Observation
+    to:
+    - Observation
+  SUPPORTED_BY:
+    from:
+    - Observation
+    - Process
+    - Measurement
+    - Analysis
+    - ScientificClaim
+    to:
+    - Evidence
+  FROM_PUBLICATION:
+    from:
+    - Evidence
+    to:
+    - Publication
+  CITES:
+    from:
+    - ScientificClaim
+    to:
+    - Citation
+  CITED_WORK:
+    from:
+    - Citation
+    to:
+    - Publication
+  REFERS_TO:
+    from:
+    - ScientificClaim
+    to:
+    - SourceObject
+  CAPTION_OF:
+    from:
+    - SourceObject
+    to:
+    - SourceObject
+  HAS_PART:
+    from:
+    - SourceObject
+    to:
+    - SourceObject
+  DESCRIBES:
+    from:
+    - ScientificClaim
+    to:
+    - SourceObject
+  ABOUT:
+    from:
+    - ScientificClaim
+    to:
+    - Material
+    - Specimen
+    - Process
+    - Measurement
+    - Observation
+    - Property
+    - Analysis
+  HAS_INTERPRETATION:
+    from:
+    - ScientificClaim
+    to:
+    - Interpretation
+  HAS_STEP:
+    from:
+    - Process
+    to:
+    - Process
+  PRECEDES:
+    from:
+    - Process
+    to:
+    - Process
+  DERIVED_FROM:
+    from:
+    - Specimen
+    to:
+    - Specimen
+required_patterns:
+  measurement:
+    required:
+    - MEASURES_PROPERTY
+    optional:
+    - HAS_CONDITION
+    - USES_METHOD
+    - HAS_OBSERVATION
+  observation:
+    required:
+    - HAS_PROPERTY
+    optional:
+    - HAS_VALUE
+    - HAS_CONDITION
+    - PREVIOUS_OBSERVATION
+  analysis:
+    required: []
+    optional:
+    - HAS_PARAMETER
+    - USES_MODEL
+    - HAS_OBSERVATION
+verification:
+  allow_heuristic_as_canonical: false
+  require_literal_evidence: true
+  strict_publication: true
+claim_policy:
+  attributed_claim_is_not_scientific_truth: true
+  uncertain_assertions_are_represented_as_qualified_claims: true
+  model_confidence_is_not_independent_evidence: true
+  citation_marker_is_not_independent_proof: true

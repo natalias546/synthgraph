@@ -1,0 +1,581 @@
+{
+  "@context": {
+    "qudt": "http://qudt.org/schema/qudt/",
+    "symbols": "http://www.w3.org/2004/02/skos/core#altLabel",
+    "prefixSymbol": "urn:synthgraph:unit-property:prefixableSymbol"
+  },
+  "@graph": [
+    {
+      "@id": "urn:synthgraph:unit:MillimolePerLitre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mmol/L"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MicroohmCentimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "µΩ cm",
+        "μΩ cm",
+        "µΩ cm",
+        "μΩ cm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:JoulePerMoleKelvin",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "J mol^-1 K^-1",
+        "J/(mol K)"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:SiemensPerCentimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "S/cm",
+        "Ω^-1 cm^-1"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millikelvin",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mK"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Megakelvin",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "MK"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Kelvin",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "K"
+      ],
+      "prefixSymbol": "K"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Tesla",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "T",
+        "Tesla"
+      ],
+      "prefixSymbol": "T"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millitesla",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mT"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Torr",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Torr"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millitorr",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mTorr"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Oersted",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Oe"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Kilooersted",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "kOe"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:DegreeCelsius",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "°C",
+        "° C",
+        "^{◦}C"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:CelsiusPerHour",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "°C/h",
+        "^{◦}C/h"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:KelvinPerHour",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "K/h"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Hour",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "h",
+        "hour",
+        "hours"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Day",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "day",
+        "days",
+        "d"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Minute",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "minute",
+        "minutes",
+        "min"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Second",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "second",
+        "seconds",
+        "sec",
+        "s"
+      ],
+      "prefixSymbol": "s"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Electronvolt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "eV"
+      ],
+      "prefixSymbol": "eV"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millielectronvolt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "meV"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Nanometre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "nm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Micrometre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "µm",
+        "μm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Centimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "cm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Angstrom",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Å"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Gigapascal",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "GPa"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Megapascal",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "MPa"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Pascal",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Pa"
+      ],
+      "prefixSymbol": "Pa"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Bar",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "bar"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Ohm",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Ω",
+        "Ω"
+      ],
+      "prefixSymbol": "Ω"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Milliohm",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mΩ"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MilliohmCentimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mΩ cm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:OhmCentimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Ω cm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:GramPerCubicCentimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "g/cm^3",
+        "g/cm3"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Percent",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "%"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Joule",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "J"
+      ],
+      "prefixSymbol": "J"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Mole",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mol"
+      ],
+      "prefixSymbol": "mol"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millimole",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mmol"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Litre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "L"
+      ],
+      "prefixSymbol": "L"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Siemens",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "S"
+      ],
+      "prefixSymbol": "S"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Week",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "week",
+        "weeks",
+        "wk",
+        "wks"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Volt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "V"
+      ],
+      "prefixSymbol": "V"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Ampere",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "A"
+      ],
+      "prefixSymbol": "A"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Hertz",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Hz"
+      ],
+      "prefixSymbol": "Hz"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Metre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "m"
+      ],
+      "prefixSymbol": "m"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Gram",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "g"
+      ],
+      "prefixSymbol": "g"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Kilovolt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "kV"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millivolt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mV"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Megavolt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "MV"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Femtosecond",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "fs"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:PartsPerMillion",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "ppm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:KelvinPerMinute",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "K/min"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MicrovoltPerKelvin",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "µV/K",
+        "μV/K"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MillimetrePerHour",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mm/h",
+        "mmh -1"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Kilowatt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "kW"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Watt",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "W"
+      ],
+      "prefixSymbol": "W"
+    },
+    {
+      "@id": "urn:synthgraph:unit:Milliampere",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mA"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Microampere",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "μA",
+        "µA"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Millipascal",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mPa"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:SquareMillimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mm^2"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:KelvinPerMillimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "K/mm"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Kiloohm",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "kΩ"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:ElementaryChargeSquaredPerPlanckConstant",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "e^2/h"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MicroohmCentimetrePerCubicKelvin",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "µΩ cm K^-3",
+        "µΩcmK^-3",
+        "μΩcmK^-3"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MillijoulePerMoleKelvinSquared",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mJ mol^-1 K^-2"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:MillijoulePerMoleKelvinFourth",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mJ mol^-1 K^-4"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:ReciprocalMillimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "mm^-1"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:CubicAngstrom",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "Å^3"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:CubicMicrometre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "µm^3",
+        "μm^3"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Megahertz",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "MHz"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:ElectronvoltPerAngstrom",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "eV/Å"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:Picoampere",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "pA"
+      ]
+    },
+    {
+      "@id": "urn:synthgraph:unit:AmperePerSquareCentimetre",
+      "@type": "qudt:Unit",
+      "symbols": [
+        "A/cm^2",
+        "A cm^-2"
+      ]
+    }
+  ]
+}

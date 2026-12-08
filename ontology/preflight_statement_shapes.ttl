@@ -1,0 +1,11 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix kg: <https://w3id.org/matsci/instances/preflight/> .
+
+kg:StatementShape a sh:NodeShape ;
+  sh:targetClass rdf:Statement ;
+  sh:property [ sh:path kg:sourceSentence ; sh:minCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path kg:semanticRelation ; sh:minCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path kg:subjectLabel ; sh:minCount 1 ] ;
+  sh:property [ sh:path kg:objectLabel ; sh:minCount 1 ] .
